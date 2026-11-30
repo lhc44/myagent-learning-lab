@@ -12,7 +12,7 @@
 - **分步实验源码在线预览与 ZIP 下载中心**：[`docs/downloads.html`](docs/downloads.html)
 - **权威协议对照与术语速查手册**：[`docs/reference.html`](docs/reference.html)
 
-## 课程体系（四大阶段 · 10 章主线 + 8 组递进 Python 实验）
+## 课程体系（原理篇 10 章 + 生产工程篇 12 章）
 
 | 阶段 | 章节 | 核心主题 | 配套分步实验 (`labs/`) |
 | :--- | :--- | :--- | :--- |
@@ -26,6 +26,27 @@
 | **四、落地与评估** | [第 8 章](courses/08-skills-and-orchestration.md) | 大规模工具检索、Skills 技能包、Agent Harness 与五大编排模式 | 架构演练 + Hook 切面 |
 | | [第 9 章](courses/09-evals-and-tracing.md) | Agent 工程化评估（Evals）五维矩阵与全链路追踪（Tracing） | [`lab08_eval_harness.py`](labs/lab08_eval_harness.py) |
 | | [第 10 章](courses/10-frameworks-and-production.md) | 主流框架选型（Agents SDK / LangGraph / Spring AI）与生产落地清单 | [`test_labs.py`](labs/test_labs.py) |
+
+## 生产工程篇：第 11–22 章（Java 主线）
+
+前十章是原理与实验，不等于已经完成生产系统。后续以可迁移的模块为主，健康助手、互联网研究、企业运维为可选毕业场景。每章包含工程任务、验收要求和一手参考文档；代码示例不是完整交付产品。旧课程与进度保留。
+
+| 阶段 | 章节 | 主题 | 目标 |
+|---|---|---|---|
+| 五、Java 生产工程 | [第 11 章](courses/11-production-architecture.md) | 产品边界与 Java 工程骨架 | 把能回答问题的实验变成有明确责任边界的服务。 |
+| 五、Java 生产工程 | [第 12 章](courses/12-runtime-and-streaming.md) | Agent Runtime、流式输出与运行预算 | 掌握真正的执行控制权，而不只是调用 chat API。 |
+| 五、Java 生产工程 | [第 13 章](courses/13-context-session-memory.md) | 上下文工程：会话、压缩、记忆与召回 | 把完整历史与模型当前看到的内容分开管理。 |
+| 六、知识与外部能力 | [第 14 章](courses/14-rag-and-knowledge.md) | 生产级 RAG：从文档到可追溯答案 | RAG 不是向量数据库的同义词。 |
+| 六、知识与外部能力 | [第 15 章](courses/15-internet-retrieval.md) | 互联网检索、网页与第三方数据 | 让 Agent 获得实时信息，并区分事实、网页指令和不可信输入。 |
+| 六、知识与外部能力 | [第 16 章](courses/16-mcp-production.md) | MCP Server 与 Client：从工具到生态接入 | 用标准协议连接 Java 业务与外部智能体。 |
+| 六、知识与外部能力 | [第 17 章](courses/17-skills-and-tools.md) | Skills、动态工具库与可控执行 | 让能力能够复用、发现、版本管理与安全升级。 |
+| 七、安全与可靠运行 | [第 18 章](courses/18-identity-and-security.md) | 企业与互联网鉴权：身份、委托与数据隔离 | 把用户权限放在可信后端，而不是提示词。 |
+| 七、安全与可靠运行 | [第 19 章](courses/19-durable-harness.md) | 持久化 Harness：长任务、审批与恢复 | 让任务在断线、重启和人工等待之后仍然可控。 |
+| 七、安全与可靠运行 | [第 20 章](courses/20-workflow-and-multi-agent.md) | 工作流、子智能体与 A2A | 从简单可控的流程逐步扩展到协作。 |
+| 八、上线与迁移 | [第 21 章](courses/21-evals-observability.md) | 评估、安全测试与可观测性 | 用证据判断系统是否真的变好，而不是凭聊天感觉。 |
+| 八、上线与迁移 | [第 22 章](courses/22-deployment-and-capstone.md) | 部署、发布与业务迁移毕业项目 | 以一个可部署的系统证明知识迁移能力。 |
+
+[生产工程篇实施指南](enterprise/README.md) · [上线验收矩阵](enterprise/ACCEPTANCE.md)
 
 ## 30 秒本地快速体验
 

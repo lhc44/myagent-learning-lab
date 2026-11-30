@@ -1,7 +1,8 @@
-/* 汇总 10 章系统化主线教材与全局权威参考资料 */
+/* 汇总 22 章系统化主线教材与全局权威参考资料 */
 window.TEXTBOOK = [
   ...(window.TEXTBOOK_PART1 || []),
-  ...(window.TEXTBOOK_PART2 || [])
+  ...(window.TEXTBOOK_PART2 || []),
+  ...(window.TEXTBOOK_ENTERPRISE || [])
 ];
 
 window.TEXTBOOK_REFERENCES = [

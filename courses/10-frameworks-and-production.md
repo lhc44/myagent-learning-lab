@@ -176,4 +176,7 @@ python -m unittest discover -v
 - [Spring AI Reference Documentation](https://docs.spring.io/spring-ai/reference/) — Java / Spring Boot 生态接入工具调用、RAG 与 MCP 的权威参考手册
 
 ---
-[← 上一章](09-evals-and-tracing.md) · [返回目录](../README.md)
+[← 上一章](09-evals-and-tracing.md) · [返回目录](../README.md) · [下一篇：Java 生产工程 →](11-production-architecture.md)
+
+
+> 后续第 11–22 章继续实现生产系统；本章的框架对照与实验只作为原理基础。Spring AI 2.x 工具循环、2.1 Session API 等新接口见第 11–13 章，不要直接混用 1.x 示例。

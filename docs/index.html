@@ -17,7 +17,7 @@
 
       <div class="progress-wrap">
         <div class="progress-meta">
-          <span id="progressText">已完成 0 / 10 章</span>
+          <span id="progressText">已完成 0 / 22 章</span>
           <span id="progressPct">0%</span>
         </div>
         <div class="bar"><i id="progressBar" style="width:0%"></i></div>
@@ -61,6 +61,7 @@
 
   <script src="textbook-part1.js"></script>
   <script src="textbook-part2.js"></script>
+  <script src="textbook-enterprise.js"></script>
   <script src="textbook.js"></script>
   <script src="deep-dives.js"></script>
   <script src="code-reading.js"></script>
@@ -296,7 +297,8 @@
 
       $("stageBadge").textContent = ch.stage + " · 第 " + (current + 1) + " / " + chapters.length + " 章";
       $("readingMeta").textContent = ch.readingTime;
-      $("labLink").href = "downloads.html?from=" + (current + 1);
+      $("labLink").href = ch.advancedPath ? "https://github.com/lhc44/myagent-learning-lab/blob/main/" + ch.advancedPath : "downloads.html?from=" + (current + 1);
+      $("labLink").textContent = ch.advancedPath ? "查看本章教材与开发任务" : "查看本章 Python 实验";
 
       root.append(el("h1", "", ch.title), el("p", "lead", ch.summary));
 
