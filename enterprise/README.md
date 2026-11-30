@@ -1,6 +1,6 @@
 # Java Agent 生产工程实施指南
 
-这是第 11–22 章的项目施工图，不是已实现的产品。以模块化单体开始，使用 Java 21、Spring Boot 4.2.0、Spring AI 2.1.0（官方 GA 兼容组合）。先安装 JDK 和 Maven；运行 java -version、mvn -version。用 https://start.spring.io/ 建立项目，锁定版本并提交 pom.xml。选择 Web、Validation、Actuator、Security、OAuth2 Resource Server 和适合供应商的 Spring AI 模型 Starter。密钥只在本地环境配置，不提交 Git。
+第 11–22 章的统一 Maven 实战项目已加入 [workshop/](workshop/README.md)。先按 README 启动，再逐章阅读对应源码。以下为完整生产架构施工图，教学实现与生产差距在 workshop README 明确列出。以模块化单体开始，使用 Java 21、Spring Boot 4.2.0、Spring AI 2.1.0（官方 GA 兼容组合）。先安装 JDK 和 Maven；运行 java -version、mvn -version。用 https://start.spring.io/ 建立项目，锁定版本并提交 pom.xml。选择 Web、Validation、Actuator、Security、OAuth2 Resource Server 和适合供应商的 Spring AI 模型 Starter。密钥只在本地环境配置，不提交 Git。
 
 ## 项目建议目录
 

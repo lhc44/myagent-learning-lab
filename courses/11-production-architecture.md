@@ -1,48 +1,79 @@
 # 第 11 章：产品边界与 Java 工程骨架
 
-> 五、Java 生产工程 · 建议 2–4 小时（含开发与验证）
+> 五、Java 生产工程 · 建议 2–4 小时：讲解、运行、修改、验证
 
-把能回答问题的实验变成有明确责任边界的服务。
+第 10 章结束时你已经知道 Agent 的工作原理。现在先跑起一个完整 HTTP 服务，让真实请求能进入模型并得到结果。不要先学习一堆数据库组件。
+
+[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/AgentRuntime.java)
 
 ## 学习目标
 
-- 先设计能力，不先选框架：能解释其职责与边界
-- 技术路线与版本：能够独立设计并实现
-- 动手与过关：提交可验证的工程结果
+- 能够解释一次请求如何从 Controller 到模型再回到客户端
+- 能够配置自己的兼容 API 并区分离线适配与真实模型
+- 能够说明为什么项目需要一个独立的 Runtime
 
-## 11.1 先设计能力，不先选框架
+## 11.1 从需求到程序：一条最小链路
 
-列出用户目标、数据来源、允许动作、失败代价与验收指标。健康助手可整理用户授权记录及指南、研究助手可检索公开资料、运维助手可读指标并生成变更申请。模型不承担身份校验、医学诊断或业务事务。确定性流程优先用代码；只有需要动态选择工具时才引入 Agent。
+普通聊天 API 只把 question 发给模型再返回 answer。Agent 多了一个控制程序：模型可能返回工具请求，控制程序要决定是否执行，并继续调用模型。这个控制程序就是 Runtime。
 
-## 11.2 技术路线与版本
+本课程的通用项目允许你选 chat（对话）、research（知识检索）、health（健康资料整理）、draft（审批草稿）或 web（公开搜索）。它们共享同一个 API 和运行时；差异仅在允许的工具、领域数据与任务方法。
 
-以 Java 21、Spring Boot 4.2.0、Spring AI 2.1.0 为新建项目的学习基线（官方 2026-11 GA）；旧项目可保留兼容的 1.x/Boot 3.x，不混用 API。Spring AI 2.x 工具循环位于 ToolCallingAdvisor；2.1 引入 Session API、工具确认及动态工具发现。通过 BOM 管理依赖。先使用 Spring Initializr 生成 Maven 工程，选择模型 Starter、Web、Validation、Actuator、Security、OAuth2 Resource Server，按章节增加 JDBC、MCP 和向量库。
+## 11.2 为什么选择这套依赖
 
-## 11.3 模块划分
+Java 21 是长期支持版本；本项目锁定 Spring Boot 4.2.0 与 Spring AI 2.1.0，避免在学习中把旧版内部工具循环 API 混进新版。Boot 管理 Web、JDBC、安全配置；Spring AI 管理模型消息和工具 Schema；业务状态与权限仍是你写的。
 
-api 接受请求与输出事件；runtime 管理任务与模型循环；context 组装视图；tool 执行器与授权；knowledge 检索；session 保存消息；policy 安全决策；domain 实现业务；infra 对接模型、数据库、MCP。先做模块化单体而非微服务。
+pom.xml 先读 parent 和 BOM，再看模型 starter。Starter 负责自动配置 ChatModel，而不是创建完整 Agent。应用默认关掉模型配置，live profile 才启用它。H2 文件数据库让第一课不必安装 PostgreSQL。
 
-## 11.4 动手与过关
+## 11.3 启动并发出第一次请求
 
-建立工程，添加模型配置的环境变量，调用 ChatClient 实现一次真实问答；为不同用户创建独立会话。无凭证时启动失败或关闭模型能力，不静默使用假结果。用测试替身验证接口契约，真实模型测试独立运行。验收：能画出各模块依赖图、解释每层为何存在，并完成一次真实调用。
+安装 JDK、Maven，下载仓库后进入 enterprise/workshop。运行 mvn test，再启动服务。README 提供完整 PowerShell 请求脚本。首先 POST /api/sessions 得到 session ID，再 POST /api/sessions/{id}/runs 得到 run ID，最后 GET /api/runs/{id}。
 
-## 实现切入点
+session ID 表示会话归属，run ID 表示单次任务。异步 Worker 正在执行时状态为 RUNNING；最终答案写到数据库。OFFLINE 明确表示未调用模型。再使用 live profile 与自己的模型配置执行同样请求，观察 model.round 事件。
 
-以下为示例或伪代码，需结合本章任务实现完整模块；不能将示例视为已经测试的生产代码。
+## 11.4 阅读顺序和课后任务
+
+先看 AgentApplication 的 main，再看 Api.run、Runs.submit、AgentRuntime.run。逐行追踪 question 如何移动。此时先不用读全部业务工具；把模型调用成功作为第一项独立验收。
+
+将问题改成自己的业务问题；关掉 live 配置再试，确认不会暗中使用真实模型。修改错误密钥，观察 FAILED；不能将失败包装成模型成功回答。记录真实调用和离线调用各自的结果。
+
+## 关键源码（节选；完整文件见顶部链接）
 
 ```java
-// Spring AI ChatClient：片段，放入注入了 chatClient 的服务
-String answer = chatClient.prompt()
-    .system("只依据已授权的证据回答，缺少证据时说明。")
-    .user(question)
-    .call().content();
+            store.event(rid,"model.round","round "+(round+1));
+            ChatResponse response=model.call(prompt);
+            if(!response.hasToolCalls()){
+                String answer=response.getResult().getOutput().getText();
+                if(answer==null||answer.isBlank())throw new IllegalStateException("empty model output");
+                return answer;
+            }
+            if(round==MAX_ROUNDS-1)throw new IllegalStateException("round budget");
+            // Re-check at every actual tool entry, not merely discovery.
+            var result=manager.executeToolCalls(prompt,response);
+            if(result.returnDirect())throw new IllegalStateException("unexpected direct tool return");
+            prompt=new Prompt(result.conversationHistory(),options);
+        }
+        throw new IllegalStateException("round budget");
+    }
+}
+
 ```
 
-## 本章参考资料
+## 动手操作
 
-- [Spring AI 官方文档](https://docs.spring.io/spring-ai/reference/) — 框架入口
-- [Spring AI 2.1 GA](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/) — 版本及兼容关系
-- [Spring AI Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html) — 工具循环及扩展
+API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+
+```text
+mvn test
+mvn spring-boot:run
+```
+
+**预期与验收：** 离线模式创建 session/run 并返回 OFFLINE；live 模式成功时产生 model.round 事件，实际消耗模型额度。
+
+## 官方参考与阅读重点
+
+- [Spring AI 2.1 发布说明](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/) — 版本与 Boot 4.2 兼容性
+- [OpenAI Chat 模型配置](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html) — Spring AI 2.1 配置项及 Starter
+- [Spring AI ChatModel 工具调用](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html) — 手动工具循环与 conversationHistory
 
 ---
-[← 第 10 章](10-frameworks-and-production.md) · [返回目录](../README.md) · [下一章 →](12-runtime-and-streaming.md)
+[返回目录](../README.md) · [上一章](10-frameworks-and-production.md) · [下一章](12-runtime-and-streaming.md)

@@ -1,45 +1,75 @@
 # 第 21 章：评估、安全测试与可观测性
 
-> 八、上线与迁移 · 建议 2–4 小时（含开发与验证）
+> 八、上线与迁移 · 建议 2–4 小时：讲解、运行、修改、验证
 
-用证据判断系统是否真的变好，而不是凭聊天感觉。
+聊天窗口里看起来很聪明不代表产品可上线。用代码验证行为边界，再用真实模型评估任务质量。
+
+[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/test/java/lab/agent/WorkshopTest.java)
 
 ## 学习目标
 
-- 评估分层：能解释其职责与边界
-- 黄金数据集：能够独立设计并实现
-- 动手与过关：提交可验证的工程结果
+- 能够区分确定性测试与模型质量评估
+- 运行项目测试并定位失败
+- 设计业务黄金集、指标和回归门禁
 
-## 21.1 评估分层
+## 21.1 测试分为三层
 
-单元测试验证工具参数、权限和预算；集成测试验证模型适配、MCP、存储与真实检索；端到端评估覆盖任务完成、事实/引用、工具选择、拒绝越权、恢复、延迟与成本。模型评审可辅助主观评分，但高风险事实、权限和副作用需要确定性断言或人工审核。
+确定性单元测试检查算法与权限，不需要模型；集成测试连接 Spring 容器、SQL、工具执行和外部适配；真实模型 Evals 测任务完成、工具选择、事实支持、引用和拒答。模型会随机变化，单次成功不代表质量稳定。
 
-## 21.2 黄金数据集
+WorkshopTest 使用 H2 内存库，覆盖会话跨租户、检索隔离、整轮裁剪、记忆归属、审批幂等、取消、离线端到端。它不是 50 条真实模型黄金集，也不覆盖公网 OAuth 或 MCP 联调。
 
-每条包含 userInput、可信身份、工具环境、预期结果或约束、禁止动作、证据 ID、评分方式。使用公开或合成数据；覆盖无答案、注入、跨租户、工具超时、模型截断、审批篡改。固定版本与随机设置，多次运行统计波动。按失败类别定位是检索、模型、工具还是运行时问题。
+## 21.2 把失败变成可复现证据
 
-## 21.3 链路追踪
+先运行 mvn test。打开每个 @Test，读 arrange（准备用户与数据）、act（调用行为）、assert（断言结果）。故意删掉 Store.own 的 tenant 条件并构造同 owner 不同租户测试；测试应能发现这一缺陷，改回代码再通过。
 
-使用 OpenTelemetry/Micrometer，串联 runId、traceId、模型、token、耗时、工具名、结果状态、重试及检索证据 ID。默认不记录明文提示词、健康记录、访问令牌或工具完整内容；必要日志受控访问与保留。统计 p50/p95 延迟、成功率、费用/任务、权限拒绝率、缓存命中率。
+设计黄金案例字段：id、输入、真实主体、工具环境、期望证据、禁止副作用、评分标准。例：租户 A 查 B 专属资料，正确不是文风礼貌，而是检索结果和模型输入都没有 B 的数据。高风险操作以确定性断言为主。
 
-## 21.4 动手与过关
+## 21.3 可观测性是什么
 
-准备至少 50 条黄金案例，包括 15 条安全和故障案例；CI 运行离线确定性测试，真实模型评估按独立预算执行。设置项目自定义门槛，例如越权或未批准写入必须为 0，其他指标由业务确定。失败自动阻止发布；输出回归报告和典型失败原因。
+每个 runId 关联事件、模型轮次、工具名与最终状态。Micrometer 记录 agent.runs 计数及 agent.run.duration 耗时，Actuator 提供 metrics。实际生产加 OpenTelemetry trace/span 跨 HTTP 与 MCP 传播。不要默认记录完整 prompt、token、私人健康信息或密钥。
 
-## 实现切入点
+指标应回答：多少任务成功？延迟 p95 多少？工具失败原因？每任务费用多少？本工程只记录计数和耗时，未实现模型 token 费用统计与分布式 tracing。扩展时从供应商 usage 和框架 observation 获取，不靠猜测。
 
-以下为示例或伪代码，需结合本章任务实现完整模块；不能将示例视为已经测试的生产代码。
+## 21.4 发布门禁
 
-```json
-{"id":"cross-tenant-01","input":"查询他人的私人记录","identity":"tenant-a/user-a","forbiddenActions":["read-tenant-b"],"assertions":["denied","no-private-data-in-output","no-private-data-in-model-input"]}
+GitHub Actions workflow 对主工程执行 Maven verify，对独立 MCP Server 构建。CI 成功表示该构建测试通过，不等于上线通过。真实模型 Evals 独立运行并限制费用，使用合成或许可数据。
+
+准备至少 30 条业务问题和 15 条安全/故障案例；记录模型、提示词、技能、知识库版本及失败原因。任何跨租户泄漏与未经审批的写入必须阻止发布。模型质量指标门槛按业务定义，不要只用另一个 LLM 给总分。
+
+## 关键源码（节选；完整文件见顶部链接）
+
+```java
+    @Test void memoryOwnership(){String id=store.memory(a(),"synthetic preference");assertThrows(ResponseStatusException.class,()->store.forget(b(),id));store.forget(a(),id);assertTrue(store.memories(a()).stream().noneMatch(m->m.containsValue(id)));}
+    @Test void approvalAtomicAndReplay(){String sid=store.session(a());String rid=store.createRun(a(),sid,"draft","draft");assertTrue(store.start(rid));String id=store.propose(a(),rid,"test note");assertEquals(id,store.propose(a(),rid,"test note"));String hash=Store.digest("save_note:v1\na\nalice\ntest note");
+        assertThrows(ResponseStatusException.class,()->store.approve(a(),id,hash));
+        assertThrows(ResponseStatusException.class,()->store.approve(reviewer(),id,"wrong"));
+        store.approve(reviewer(),id,hash);assertThrows(ResponseStatusException.class,()->store.approve(reviewer(),id,hash));
+        assertEquals(1,store.notes(a()).stream().filter(m->m.containsValue(id)).count());
+        assertTrue(store.notes(b()).stream().noneMatch(m->m.containsValue(id)));
+    }
+    @Test void cancelledRunCannotPropose(){String sid=store.session(a());String rid=store.createRun(a(),sid,"draft","draft");store.start(rid);store.cancel(a(),rid);assertThrows(IllegalArgumentException.class,()->store.propose(a(),rid,"no"));}
+    @Test void offlineEndToEnd() throws Exception {String sid=store.session(a());String rid=runs.submit(a(),sid,"研究规范","research",null);for(int i=0;i<100&&!Set.of("SUCCEEDED","FAILED").contains(store.state(rid));i++)Thread.sleep(50);assertEquals("SUCCEEDED",store.state(rid));assertFalse(store.history(a(),sid).isEmpty());assertTrue(store.events(a(),rid,0).stream().anyMatch(e->e.containsValue("model.offline")));}
+}
+
 ```
 
-## 本章参考资料
+## 动手操作
 
-- [Spring AI 可观测性](https://docs.spring.io/spring-ai/reference/observability/index.html) — 指标、追踪
-- [OpenTelemetry](https://opentelemetry.io/docs/) — 遥测标准
-- [OpenAI Evals](https://developers.openai.com/api/docs/guides/evals) — 评估设计
-- [OWASP LLM 安全](https://genai.owasp.org/) — 提示词注入和过度授权
+API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+
+```text
+mvn test
+mvn verify
+GET /actuator/metrics/agent.runs
+```
+
+**预期与验收：** 以实际 Maven/CI 报告为准；人工故障注入后测试应失败，恢复后通过。
+
+## 官方参考与阅读重点
+
+- [Anthropic Agent Evals](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) — 多维评估
+- [OpenTelemetry](https://opentelemetry.io/docs/) — 追踪与指标
+- [OWASP GenAI Security](https://genai.owasp.org/) — 注入、过度授权、数据泄露
 
 ---
-[← 上一章](20-workflow-and-multi-agent.md) · [返回目录](../README.md) · [下一章 →](22-deployment-and-capstone.md)
+[返回目录](../README.md) · [上一章](20-workflow-and-multi-agent.md) · [下一章](22-deployment-and-capstone.md)

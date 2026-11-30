@@ -1,45 +1,74 @@
 # 第 16 章：MCP Server 与 Client：从工具到生态接入
 
-> 六、知识与外部能力 · 建议 2–4 小时（含开发与验证）
+> 六、知识与外部能力 · 建议 2–4 小时：讲解、运行、修改、验证
 
-用标准协议连接 Java 业务与外部智能体。
+本地 @Tool 已经能运行，为什么还要 MCP？它让工具可被其他应用独立发现与调用，不必共享 Java 进程。
+
+[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/mcp-server/src/main/java/lab/mcp/KnowledgeMcp.java)
 
 ## 学习目标
 
-- 协议分层：能解释其职责与边界
-- 服务端实现：能够独立设计并实现
-- 动手与过关：提交可验证的工程结果
+- 理解 MCP 与模型 Function Calling 的双链路
+- 启动独立 MCP Server 并比较 STDIO/HTTP
+- 使用 Inspector 验证工具、资源、提示模板
 
-## 16.1 协议分层
+## 16.1 两条协议不是一回事
 
-Host 管理多个 Client；Client 与 Server 协商并交互。Tools 用于操作，Resources 提供上下文，Prompts 提供模板，三者不强制齐全。STDIO 通过进程标准流；Streamable HTTP 依赖 HTTP 服务端，旧 SSE 仅用于兼容。协议版本会演进，必须验证客户端与 SDK 协商结果。
+LLM → Agent 是模型工具调用协议，返回工具意图。Agent → MCP Server 是 MCP JSON-RPC 通信；Agent 内部的 MCP Client 负责初始化、发现、调用并将结果适配回模型消息。MCP Server 可以完全不调用模型。
 
-## 16.2 服务端实现
+Tools 是操作能力，Resources 是 URI 形式的上下文，Prompts 是任务模板。不是服务端注册一个 Spring AI @Tool 就自动成为完整 MCP 三要素；需要相应 MCP 注册机制。
 
-用 Spring AI MCP Starter 或 Java SDK 注册工具、资源、提示词。将业务 Service 与协议适配层分离。设计明确的 Schema、结构化结果、可解释的错误与只读/破坏性声明；声明不是权限。HTTP 启动并绑定合适网卡；STDIO 禁止 stdout 日志，客户端负责启动。两个模式分别进行 Inspector 测试。
+## 16.2 运行独立服务
 
-## 16.3 客户端与动态发现
+进入 workshop/mcp-server，mvn package。KnowledgeMcp.java 包含 @McpTool、@McpResource、@McpPrompt 三种注解，返回的是固定公开说明，不访问私密数据库。默认 Streamable HTTP 监听 127.0.0.1:8081。
 
-初始化、列举实际能力、调用工具并检查错误、处理变更与断线。工具名称按 serverId 命名空间隔离；只挂载允许的服务与能力。大工具库先按身份过滤目录再检索，Spring AI 2.1 Tool Search 可按需发现工具；调用时再授权。防止第三方工具描述注入和工具版本悄悄变更。
+java -jar target/knowledge-mcp-1.0.0.jar 启动 HTTP。STDIO 使用 --spring.profiles.active=stdio，由客户端启动 JAR；不监听端口、关闭 Banner 与 console 日志。注意 STDIO 的 stdout 只允许协议报文，普通日志输出到文件。
 
-## 16.4 动手与过关
+## 16.3 客户端如何接入
 
-建立独立 MCP 模块，暴露 search_knowledge、read_record（只读），以及一项需审批的 request_action。至少注册一个 Resource 与 Prompt。用 Inspector 验证两种传输、工具错误、资源读取、提示词获取；实际连接 CodeBuddy 或自研 Client。验收：未授权调用拒绝、服务重启可重新发现、协议兼容矩阵记录在案。
+使用官方 MCP Inspector（需 Node.js 环境）：npx @modelcontextprotocol/inspector。HTTP 模式输入 http://127.0.0.1:8081/mcp；STDIO 模式 command=java，args=-jar、JAR 绝对路径、--spring.profiles.active=stdio。观察 initialize、tools/list、tools/call、resources/list/read、prompts/list/get。
 
-## 实现切入点
+如果客户端不支持当前协议，先检查协商版本和传输类型。Spring AI 2.1 同时提供现代协议选项与旧版兼容；本示例采用 STREAMABLE 兼容模式。MCP 客户端是否把 prompts 显示成斜杠命令取决于具体客户端。
 
-以下为示例或伪代码，需结合本章任务实现完整模块；不能将示例视为已经测试的生产代码。
+## 16.4 自己动手桥接回 Agent
 
-```json
-{"mcpServers":{"knowledge":{"command":"java","args":["-jar","knowledge-mcp.jar"]}}}
+目前独立 MCP 服务与主工程的本地工具并未连通。下一步按官方 MCP Client Starter 添加依赖，配置 streamable-http 连接，取得 ToolCallbackProvider；把它提供的回调按服务/工具白名单加入 AgentRuntime 的 allowed 数组。先用 public_guide 做一次真实端到端调用。
+
+公网 MCP 应额外实现 OAuth、资源和工具授权、Origin 校验、TLS；本地固定公开资料实验不代表生产鉴权已完成。写联调记录：协议版本、客户端、传输、每个能力的实际结果。
+
+## 关键源码（节选；完整文件见顶部链接）
+
+```java
+    public static void main(String[] args){SpringApplication.run(KnowledgeMcp.class,args);}
+    @McpTool(name="public_guide",description="Read the fixed public research guide")
+    public String guide(){return "Cite original evidence, dates and uncertainty.";}
+    @McpResource(uri="guide://research",name="research-guide",description="Public guide")
+    public String resource(){return guide();}
+    @McpPrompt(name="research_report",description="Template for a research report")
+    public String prompt(){return "Summarize the evidence, sources and unresolved questions.";}
+}
+
 ```
 
-## 本章参考资料
+## 动手操作
 
-- [MCP 规范](https://modelcontextprotocol.io/specification/) — 协议及版本
-- [MCP Java SDK](https://github.com/modelcontextprotocol/java-sdk) — 官方 Java 实现
-- [Spring AI Tool Search](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html) — 工具按需发现
-- [Spring AI 官方文档](https://docs.spring.io/spring-ai/reference/) — 框架入口
+API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+
+```text
+cd mcp-server
+mvn package
+java -jar target/knowledge-mcp-1.0.0.jar
+# 另一个终端启动 Inspector
+npx @modelcontextprotocol/inspector
+```
+
+**预期与验收：** 待实际 Inspector 联调确认：三要素均可列举、读取或调用；STDIO 不监听 Web 端口。
+
+## 官方参考与阅读重点
+
+- [Spring AI MCP Server Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html) — 两种传输配置
+- [Spring AI MCP Client Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html) — 客户端连接和工具过滤
+- [MCP 官方规范](https://modelcontextprotocol.io/specification/) — 协议与安全要求
 
 ---
-[← 上一章](15-internet-retrieval.md) · [返回目录](../README.md) · [下一章 →](17-skills-and-tools.md)
+[返回目录](../README.md) · [上一章](15-internet-retrieval.md) · [下一章](17-skills-and-tools.md)

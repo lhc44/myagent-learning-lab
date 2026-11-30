@@ -1,48 +1,79 @@
 # 第 19 章：持久化 Harness：长任务、审批与恢复
 
-> 七、安全与可靠运行 · 建议 2–4 小时（含开发与验证）
+> 七、安全与可靠运行 · 建议 2–4 小时：讲解、运行、修改、验证
 
-让任务在断线、重启和人工等待之后仍然可控。
+生产系统最怕任务执行一半断电，以及重复审批导致操作执行两次。本章用一个可审查的无害写操作讲透。
+
+[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/Store.java)
 
 ## 学习目标
 
-- 状态机：能解释其职责与边界
-- 审批设计：能够独立设计并实现
-- 动手与过关：提交可验证的工程结果
+- 理解任务、审批与实际副作用的状态差异
+- 实际运行审批、改参数、重复提交和跨租户测试
+- 理解为什么外部业务写入还需要 Outbox 与对账
 
-## 19.1 状态机
+## 19.1 为什么不能用聊天历史作为任务状态
 
-任务状态 NEW/RUNNING/WAITING_APPROVAL/SUCCEEDED/FAILED/CANCELLED；工具状态 PROPOSED/APPROVED/EXECUTING/SUCCEEDED/FAILED/UNKNOWN。数据库保存任务、步骤、事件、预算与 checkpoint。模型上下文不是任务状态；使用状态版本或数据库锁防止重复领取。
+模型说“我已经保存了”不是数据库事实。任务状态是 QUEUED→RUNNING→SUCCEEDED/FAILED/CANCELLED，审批状态是 PENDING→APPLIED。两个状态独立。Agent 只允许提议保存笔记；审批人决定是否执行，实际 notes 表才是结果。
 
-## 19.2 审批设计
+Runs 启动时标记旧 QUEUED/RUNNING 为 INTERRUPTED，避免不知上一轮执行到哪里就盲目重跑。本项目没有自动从精确 checkpoint 恢复；下一步需要持久化每个任务步骤和消息、Worker lease 与幂等键。
 
-高风险动作先生成预览：目标、精确参数、风险、执行账号、预计影响、回滚计划。批准绑定参数摘要、请求人、审批人、权限版本、有效期和一次性 nonce。执行时重新校验批准及权限，参数变更必须重新批准。Spring AI 2.1 Tool Call Confirmation 可支撑工具暂停，但应用仍要负责身份、业务授权和状态持久化。
+## 19.2 人工审批的真实代码
 
-## 19.3 副作用与失败恢复
+Store.propose 在事务中锁住 run 行，检查它仍是 RUNNING，然后对动作版本、租户、申请人及草稿计算 SHA-256 摘要，写入 PENDING 与有效期。相同 run 和摘要重复请求复用同一申请。摘要绑定具体参数，不是加密密钥。
 
-数据库事务写入任务与 Outbox；Worker 领取任务，调用下游时使用稳定幂等键。网络超时不等于失败，标记 UNKNOWN 并查询真实结果后再重试。不能承诺分布式 exactly-once；在至少一次投递下实现幂等效果。回滚是独立业务动作，需要权限和验证，不一定可逆。
+reviewer 通过 /approvals 读取待审文本及 digest，再 POST /apply 传回 digest。Store.approve 锁住审批行，检查审批人与申请人不同、租户相同、未过期、状态仍是 PENDING、摘要匹配；在同一数据库事务里 INSERT notes 并 UPDATE approval。这就是本地一次副作用的原子性。
 
-## 19.4 动手与过关
+## 19.3 完整动手流程
 
-实现持久化 RunRepository、ApprovalRepository、Worker；用模拟外部服务执行通知草稿或测试环境操作。杀掉进程后恢复，重复投递，重复批准，审批过期，执行结果未知，权限撤销。验收：无未经批准的副作用；可恢复任务不会丢失；重复执行不会造成重复业务效果。
+用 alice 创建 session，提交 mode=draft、question=写一条合成测试笔记。离线适配器也会实际写审批记录。检查 alice /notes，尚无该笔记。用 reviewer 查 /approvals，找到申请 id 和 digest，提交 apply；回到 alice /notes，确认笔记只出现一次。
 
-## 实现切入点
+再次提交同一申请应 409；将 digest 改错也应 409（最好在批准前验证）；用 bob 看笔记应为空。取消任务后不能再生成新申请。已有待审申请并不自动随任务取消撤销，生产需定义撤销策略。
 
-以下为示例或伪代码，需结合本章任务实现完整模块；不能将示例视为已经测试的生产代码。
+## 19.4 为什么不能直接拿本地事务去调用远程 API
 
-```text
-PROPOSED -> WAITING_APPROVAL -> APPROVED -> EXECUTING
-                                              |-> SUCCEEDED
-                                              |-> FAILED
-                                              |-> UNKNOWN -> reconcile
-批准前后均校验身份、权限与参数摘要。
+数据库事务不能回滚已发出的邮件、付款或远程服务器命令。应在本地事务写审批消费与 Outbox 执行意图，Worker 按稳定幂等键调用下游，记录执行结果。请求超时标 UNKNOWN，对账确认后决定重试；不是看到异常就再执行。
+
+扩展：增加 steps 表与 checkpoint，模拟进程崩溃、重复投递与下游未知结果。审批时还要重新校验申请人与审批人的当前权限、操作版本和资源状态。只有具备真实恢复与撤销策略才适合生产。
+
+## 关键源码（节选；完整文件见顶部链接）
+
+```java
+    @Transactional
+    public void approve(Identity p,String id,String hash){
+        p.require("approve");
+        var rows=db.query("SELECT owner_id,tenant,draft,digest,expires_at,state FROM approvals WHERE id=? AND tenant=? FOR UPDATE",
+            (r,i)->new String[]{r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),r.getString(6)},id,p.tenant());
+        if(rows.isEmpty())throw missing();String[] a=rows.getFirst();
+        if(a[0].equals(p.user())||!"PENDING".equals(a[5])||!a[3].equals(hash)||Long.parseLong(a[4])<=Instant.now().toEpochMilli())
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"invalid or consumed approval");
+        // Local database action: approval consumption + effect in one transaction.
+        db.update("INSERT INTO notes VALUES (?,?,?,?)",id,a[0],a[1],a[2]);
+        db.update("UPDATE approvals SET state='APPLIED',reviewer=? WHERE id=?",p.user(),id);
+    }
+    List<Map<String,Object>> notes(Identity p){p.require("read");return db.queryForList("SELECT id,body FROM notes WHERE owner_id=? AND tenant=?",p.user(),p.tenant());}
+}
+
 ```
 
-## 本章参考资料
+## 动手操作
 
-- [Spring AI Tool Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html) — 工具确认
-- [Spring AI Session API](https://spring.io/blog/2026/11/30/spring-ai-chat-memory-to-session-api/) — 事件日志、会话视图及召回
-- [NIST AI 600-1](https://doi.org/10.6028/NIST.AI.600-1) — 生成式 AI 风险管理
+API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+
+```text
+POST /api/sessions/{sid}/runs {"question":"合成测试笔记","mode":"draft"}
+GET /api/approvals  # reviewer
+POST /api/approvals/{id}/apply {"digest":"列表里的摘要"}
+GET /api/notes  # alice
+```
+
+**预期与验收：** 申请与真实笔记分开；一次审批同库原子写入；重复或错误摘要拒绝；重启旧任务标 INTERRUPTED。
+
+## 官方参考与阅读重点
+
+- [Anthropic 长任务 Harness](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents) — 持久状态与阶段进度
+- [OWASP GenAI Security](https://genai.owasp.org/) — 注入、过度授权、数据泄露
+- [Spring Security JWT Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html) — JWT 验证与权限映射
 
 ---
-[← 上一章](18-identity-and-security.md) · [返回目录](../README.md) · [下一章 →](20-workflow-and-multi-agent.md)
+[返回目录](../README.md) · [上一章](18-identity-and-security.md) · [下一章](20-workflow-and-multi-agent.md)

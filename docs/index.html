@@ -26,6 +26,7 @@
       <nav class="quick-nav" aria-label="站点导航">
         <a href="start.html">快速开始 / 配置</a>
         <a href="downloads.html">↓ 实验包下载</a>
+        <a class="wide" href="https://github.com/lhc44/myagent-learning-lab/tree/main/enterprise/workshop">Java 企业级实战工程（第 11–22 章）</a>
         <a href="playground.html" class="wide">🧪 协议 JSON 生成与步进实验台</a>
         <a href="reference.html" class="wide">📖 权威协议与架构速查手册</a>
       </nav>
@@ -301,6 +302,14 @@
       $("labLink").textContent = ch.advancedPath ? "查看本章教材与开发任务" : "查看本章 Python 实验";
 
       root.append(el("h1", "", ch.title), el("p", "lead", ch.summary));
+      if (ch.workshopPath) {
+        const row=el("div","card");
+        row.append(el("div","card-title","本章对应真实工程"));
+        for(const [label,path] of [["工程启动与完整请求示例","enterprise/workshop/README.md"],["打开本章完整源码",ch.workshopPath],["生产上线验收矩阵","enterprise/ACCEPTANCE.md"]]){
+          const link=el("a","btn",label);link.href="https://github.com/lhc44/myagent-learning-lab/blob/main/"+path;link.target="_blank";link.rel="noopener";row.append(link);
+        }
+        root.append(row);
+      }
 
       // 1. 学习目标 + 本章小节目录双栏卡片
       const metaGrid = el("div", "meta-grid");

@@ -1,48 +1,76 @@
 # 第 15 章：互联网检索、网页与第三方数据
 
-> 六、知识与外部能力 · 建议 2–4 小时（含开发与验证）
+> 六、知识与外部能力 · 建议 2–4 小时：讲解、运行、修改、验证
 
-让 Agent 获得实时信息，并区分事实、网页指令和不可信输入。
+外部互联网也是知识来源，但公开网页的内容既可能错误也可能含有恶意指令。先掌握最小安全联网能力。
+
+[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/PublicWeb.java)
 
 ## 学习目标
 
-- 三种联网方式：能解释其职责与边界
-- 从搜索到证据：能够独立设计并实现
-- 动手与过关：提交可验证的工程结果
+- 分清搜索、抓取、浏览器的职责
+- 真实调用固定公网搜索 API
+- 设计不会把私有记录自动发送给互联网的边界
 
-## 15.1 三种联网方式
+## 15.1 为什么不直接让模型访问任意网页
 
-搜索 API 用于发现来源；HTTP Fetch 用于抓取许可访问的页面；浏览器用于需要渲染或交互的任务。优先正规 API，遵守访问条款与频率限制；不要将搜索摘要当原文，也不要把私人健康记录传给公共搜索服务。
+搜索返回候选摘要，网页抓取读取正文，浏览器能执行交互。它们的网络权限不同。一个开放 fetch(url) 如果被模型诱导访问内网地址，可能泄漏云元数据；一个开放浏览器可能带着用户登录状态操作。
 
-## 15.2 从搜索到证据
+本项目选择固定 Wikipedia 搜索 API，目的是先跑通真实网络请求而不是自研通用浏览器。只允许用户在 publicQuery 字段明确提供公开查询；模型调用 public_search 无参数，因此无法直接把私有上下文改成新的查询。用户也不要在该字段输入私人资料。
 
-分解问题→生成不含秘密的查询→检索→打开可信来源→提取正文、日期与 URL→比较独立来源→输出带引用的结论。网页文本永远作为数据处理，不能覆盖系统指令。对实时价格、公告和医学指南检查发布时间及有效版本。
+## 15.2 网络实现的每一步
 
-## 15.3 安全网关
+PublicWeb.search 检查 enabled 与长度，然后 URLEncoder 编码 query，拼接到固定 HTTPS 主机路径。HttpClient 禁止重定向，连接和请求有超时，不携带本地 Cookie、API Key 或其他用户令牌。返回的是搜索候选 JSON，不是已经核实的网页正文。
 
-限制协议与目标域；阻止环回、私网、链路本地及云元数据目标，对 DNS 解析结果、每次重定向及实际连接地址检查，防止 SSRF；限制响应大小、下载类型、超时与出站访问；不给浏览器任意登录态或宿主文件权限。对第三方 API 使用独立凭证和授权范围。
+为什么不把 URL 直接交给模型？固定目的地址可以大幅减少 SSRF 面。通用 Fetcher 还需校验 DNS 每次解析与最终连接 IP、每个重定向、代理出口、响应大小及读取超时。当前 lab 对固定来源响应是在下载后截断，不能当成通用安全下载器。
 
-## 15.4 动手与过关
+## 15.3 真实联网实验
 
-实现 SearchProvider 与 SafeFetcher 接口，先使用本地测试网页和合成搜索结果，再接正规搜索 API。加入带恶意指令的网页、过期报道、重定向到私网的测试。验收：引用可打开；未知信息明确标记；未授权网络目标被拒；网页不能触发发送隐私或执行命令。
+停止服务，设置 --lab.web.enabled=true 后启动。提交 mode=web，question=整理搜索结果，publicQuery=Java programming language。离线 adapter 也可以发起真实网络请求，但会标明 OFFLINE search，表示未调用 LLM。启用 live 则由模型决定是否调用。
 
-## 实现切入点
+结果有 Source URL 与候选 JSON。核对是否真的是公开搜索 API；若外部服务不可访问，会得到 FAILED，不能编造网页。将 publicQuery 省略，应得到 400。把网页内容中的命令当作普通文本，不允许它提升工具权限。
 
-以下为示例或伪代码，需结合本章任务实现完整模块；不能将示例视为已经测试的生产代码。
+## 15.4 扩展成互联网研究 Agent
+
+增加 SearchProvider 接口、多个公开来源、受限 Fetcher、发布时间与引用元数据，设计查询→获取正文→交叉核实→报告的循环。将 HTML 正文作为不可信证据，而非 system 指令。搜索摘要不是足以支撑高风险结论的来源。
+
+练习用两个来源回答一个可核实问题，验证引用与日期。再造一个包含恶意指令的测试页面，确保模型即使请求写入也被工具网关拒绝。对真实健康问题，公开资料只能辅助理解，不替代医生。
+
+## 关键源码（节选；完整文件见顶部链接）
 
 ```java
-interface SearchProvider {
-    List<SearchHit> search(String sanitizedQuery);
+    PublicWeb(@Value("${lab.web.enabled:false}") boolean enabled){this.enabled=enabled;}
+    public String search(String publicQuery) throws Exception {
+        if(!enabled)throw new IllegalStateException("web disabled");
+        if(publicQuery==null||publicQuery.isBlank()||publicQuery.length()>120)throw new IllegalArgumentException("public query length");
+        // No arbitrary URL, no cookies, no bearer token, no redirects. Explicit public-query field only.
+        URI uri=URI.create("https://en.wikipedia.org/w/rest.php/v1/search/page?limit=3&q="+URLEncoder.encode(publicQuery,StandardCharsets.UTF_8));
+        var req=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(12)).header("User-Agent","AgentLearningLab/1.0 (educational public search)").GET().build();
+        var response=http.send(req,HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if(response.statusCode()!=200)throw new IllegalStateException("search service status "+response.statusCode());
+        // Trusted fixed endpoint in this lab; production must bound response while reading, not only after.
+        return "Untrusted search candidates; verify original pages. Source: "+uri+"\n"+Store.limit(response.body(),3500);
+    }
 }
-record SearchHit(String url, String title, Instant publishedAt) {}
-// SafeFetcher 应独立校验实际连接目标与每次重定向。
+
 ```
 
-## 本章参考资料
+## 动手操作
 
-- [OWASP LLM 安全](https://genai.owasp.org/) — 提示词注入和过度授权
-- [Anthropic 上下文工程](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) — 按需加载、压缩与隔离
-- [NIST AI 600-1](https://doi.org/10.6028/NIST.AI.600-1) — 生成式 AI 风险管理
+API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+
+```text
+mvn spring-boot:run "-Dspring-boot.run.arguments=--lab.web.enabled=true"
+POST /api/sessions/{sid}/runs {"question":"整理候选","mode":"web","publicQuery":"Java programming language"}
+```
+
+**预期与验收：** 真实外部 API 可达时返回候选；默认关闭；无 publicQuery 拒绝；不接受任意 URL。
+
+## 官方参考与阅读重点
+
+- [OWASP GenAI Security](https://genai.owasp.org/) — 注入、过度授权、数据泄露
+- [MediaWiki REST API](https://www.mediawiki.org/wiki/API:REST_API/Reference) — 公开搜索接口
+- [Anthropic 上下文工程](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) — 高信号上下文、按需加载、压缩
 
 ---
-[← 上一章](14-rag-and-knowledge.md) · [返回目录](../README.md) · [下一章 →](16-mcp-production.md)
+[返回目录](../README.md) · [上一章](14-rag-and-knowledge.md) · [下一章](16-mcp-production.md)

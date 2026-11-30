@@ -1,53 +1,81 @@
 # 第 12 章：Agent Runtime、流式输出与运行预算
 
-> 五、Java 生产工程 · 建议 2–4 小时（含开发与验证）
+> 五、Java 生产工程 · 建议 2–4 小时：讲解、运行、修改、验证
 
-掌握真正的执行控制权，而不只是调用 chat API。
+让程序不只是回答一次，而是决定接下来查什么。把任务生命周期和模型生命周期区分开来。
+
+[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/AgentRuntime.java)
 
 ## 学习目标
 
-- 三条数据流：能解释其职责与边界
-- 运行循环与预算：能够独立设计并实现
-- 动手与过关：提交可验证的工程结果
+- 手画 tool call 的双轮消息流程
+- 理解 Spring AI 2.x 的手动与自动执行区别
+- 用真实请求观察轮数预算、取消与事件回放
 
-## 12.1 三条数据流
+## 12.1 一次工具调用到底发生什么
 
-模型流式输出不是任务流式执行。区分模型文本增量、工具调用参数增量和应用事件。工具参数必须聚合完整再校验执行；不能每收到一段 JSON 就执行。前端用 SSE 或 WebSocket 接收 run.started、text.delta、tool.started、tool.finished、run.completed 等事件；SSE 断开不必等于任务取消。
+假设用户问研究规范。模型收到问题及 search_knowledge 定义，输出调用意图（工具名、参数、调用 ID），并没有执行 Java。Runtime 把请求交给 ToolCallingManager，Java 方法返回真实证据。工具执行结果与上一条模型请求配对进入下一次 Prompt。模型看到结果才形成答案。
 
-## 12.2 运行循环与预算
+在 2.x 中 ChatModel 不自动执行工具，ChatClient 通常通过 ToolCallingAdvisor 自动循环。我们的实现选 ChatModel，是为了让你看清控制权在哪里。切换为 ChatClient 时不能再手动执行同一请求。
 
-Runtime 执行：准备授权工具与上下文→模型→验证工具请求→执行→追加成对消息→再调用模型。固定总轮数、工具次数、总耗时、输入输出 token 和金额预算；超限输出可解释的部分结果。读取工具允许有限并发，存在依赖的写操作按顺序。异常分类为参数错误、权限拒绝、暂时失败与未知结果。
+## 12.2 代码怎么串起来
 
-## 12.3 框架落地
+打开 AgentRuntime.java，找到 ToolCallbacks.from(tools)。它从 Java @Tool 方法产生 Schema 与回调。filter 根据模式挑选允许的工具，然后 ToolCallingChatOptions 把它们交给模型。Prompt 首轮包含 system、历史、当前 user。
 
-Spring AI 2.x 使用 ToolCallingAdvisor，适合短任务；需要精确审批、跨天恢复或定制调度时，使用显式运行循环或持久化工作流。不要同时让框架自动执行工具又让自研循环执行同一调用。模型路由基于任务、能力、数据合规与预算；写入结果未知时不得盲目切换模型重新执行。
+for 循环先检查任务状态，再 model.call(prompt)。response.hasToolCalls() 为 false 时返回最终文本；否则 manager.executeToolCalls 执行并提供 conversationHistory，下一轮把它作为完整消息列表。注意，不要只把工具结果写成普通 user 消息。
 
-## 12.4 动手与过关
+## 12.3 为什么需要任务队列和预算
 
-实现 RunController 与 RunService；模拟工具超时、流中断、模型重复调用；使用服务端 runId 串联事件，支持取消及重连。验收：最大预算严格生效；取消后禁止启动新操作；同一工具调用不会因 SSE 重连再次执行；正常流和错误流都有终止事件。
+Runs 的线程池只有两个 worker，等待队列最多 16，避免无限排队。每次任务写入 QUEUED，worker 原子领取后变 RUNNING，正常完成写 SUCCEEDED，异常写 FAILED。MAX_ROUNDS=4 和 MAX_TOOLS=6 分别限制推理与工具执行；一个响应可能有多个工具，所以只限制模型轮次不够。
 
-## 实现切入点
+这里的工具调用总数在实际方法入口扣减；达到预算后的后续调用不执行业务。生产还需精确 token/费用、总时间和按用户并发配额。模型请求最多 30 秒且关闭自动重试；取消后不再接受新的工具调用，但已经开始的外部动作不能保证撤回。
 
-以下为示例或伪代码，需结合本章任务实现完整模块；不能将示例视为已经测试的生产代码。
+## 12.4 事件流实验
+
+GET /runs/{id}/events 返回持久化事件，after 参数以 seq 为游标。/stream 以 SSE 格式回放一批已有事件并结束。断线重连只读取事件，不重新执行任务。SSE 不是模型 token 流；模型流式接口需要聚合完整工具参数后再执行。
+
+先发起 research，再轮询 events；找到 model.round 和 tool.called 的顺序。离线模式不会产生模型轮次，因此真实调用是本节必做。把 MAX_ROUNDS 改小，再让模型执行多步骤任务；观察 FAILED，而非无限循环。扩展练习：按官方 streaming 示例聚合响应后再执行工具，并增加 text.delta 事件。
+
+## 关键源码（节选；完整文件见顶部链接）
 
 ```java
-// 运行循环伪代码：框架内部循环必须关闭或不使用
-while (budget.hasRemaining() && !cancelled()) {
-    ModelTurn turn = model.next(context.view());
-    if (turn.isFinal()) return turn.answer();
-    for (ToolRequest request : turn.requests()) {
-        budget.consumeTool();
-        context.appendResult(gateway.execute(principal, request));
+        Prompt prompt=new Prompt(messages,options);
+        for(int round=0;round<MAX_ROUNDS;round++){
+            if(!"RUNNING".equals(store.state(rid)))throw new IllegalStateException("cancelled");
+            store.event(rid,"model.round","round "+(round+1));
+            ChatResponse response=model.call(prompt);
+            if(!response.hasToolCalls()){
+                String answer=response.getResult().getOutput().getText();
+                if(answer==null||answer.isBlank())throw new IllegalStateException("empty model output");
+                return answer;
+            }
+            if(round==MAX_ROUNDS-1)throw new IllegalStateException("round budget");
+            // Re-check at every actual tool entry, not merely discovery.
+            var result=manager.executeToolCalls(prompt,response);
+            if(result.returnDirect())throw new IllegalStateException("unexpected direct tool return");
+            prompt=new Prompt(result.conversationHistory(),options);
+        }
+        throw new IllegalStateException("round budget");
     }
-}
-return partialResult();
 ```
 
-## 本章参考资料
+## 动手操作
 
-- [Spring AI Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html) — 工具循环及扩展
-- [Spring AI 官方文档](https://docs.spring.io/spring-ai/reference/) — 框架入口
-- [Spring AI 可观测性](https://docs.spring.io/spring-ai/reference/observability/index.html) — 指标、追踪
+API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+
+```text
+GET /api/runs/{id}/events?after=0
+GET /api/runs/{id}/stream?after=0
+POST /api/runs/{id}/cancel
+```
+
+**预期与验收：** 事件带 seq；重读不会触发第二次运行。真实模型工具调用在预算内完成，取消后的新工具请求被拒。
+
+## 官方参考与阅读重点
+
+- [Spring AI ChatModel 工具调用](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html) — 手动工具循环与 conversationHistory
+- [ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html) — 自动执行循环
+- [Spring AI 可观测性](https://docs.spring.io/spring-ai/reference/observability/index.html) — 追踪与模型指标
 
 ---
-[← 上一章](11-production-architecture.md) · [返回目录](../README.md) · [下一章 →](13-context-session-memory.md)
+[返回目录](../README.md) · [上一章](11-production-architecture.md) · [下一章](13-context-session-memory.md)
