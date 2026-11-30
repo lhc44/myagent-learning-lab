@@ -305,7 +305,7 @@
       if (ch.workshopPath) {
         const row=el("div","card");
         row.append(el("div","card-title","本章对应真实工程"));
-        for(const [label,path] of [["工程启动与完整请求示例","enterprise/workshop/README.md"],["打开本章完整源码",ch.workshopPath],["生产上线验收矩阵","enterprise/ACCEPTANCE.md"]]){
+        for(const [label,path] of [["工程启动与完整请求示例","enterprise/workshop/README.md"],["逐章可执行 PowerShell 脚本","enterprise/workshop/scripts/lesson.ps1"],["打开本章完整源码",ch.workshopPath],["生产上线验收矩阵","enterprise/ACCEPTANCE.md"]]){
           const link=el("a","btn",label);link.href="https://github.com/lhc44/myagent-learning-lab/blob/main/"+path;link.target="_blank";link.rel="noopener";row.append(link);
         }
         root.append(row);

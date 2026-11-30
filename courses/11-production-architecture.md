@@ -4,7 +4,7 @@
 
 第 10 章结束时你已经知道 Agent 的工作原理。现在先跑起一个完整 HTTP 服务，让真实请求能进入模型并得到结果。不要先学习一堆数据库组件。
 
-[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/AgentRuntime.java)
+[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/AgentRuntime.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -36,7 +36,11 @@ session ID 表示会话归属，run ID 表示单次任务。异步 Worker 正在
 
 将问题改成自己的业务问题；关掉 live 配置再试，确认不会暗中使用真实模型。修改错误密钥，观察 FAILED；不能将失败包装成模型成功回答。记录真实调用和离线调用各自的结果。
 
-## 关键源码（节选；完整文件见顶部链接）
+## 排错：Starter 为什么还需要密钥？
+
+Spring AI 2.1 的 OpenAI Starter 同时引入 Decision 等可选模型。第一次 CI 发现 Decision 默认启用，无密钥无法创建 Bean。application.properties 加 spring.ai.model.decision=none；真实模型只在 live profile 启用。
+
+## 源码精读
 
 ```java
             store.event(rid,"model.round","round "+(round+1));
@@ -58,16 +62,17 @@ session ID 表示会话归属，run ID 表示单次任务。异步 Worker 正在
 
 ```
 
-## 动手操作
-
-API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+## 实践操作
 
 ```text
+# 在服务启动后，另开终端进入 enterprise/workshop
+powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 11
+
 mvn test
 mvn spring-boot:run
 ```
 
-**预期与验收：** 离线模式创建 session/run 并返回 OFFLINE；live 模式成功时产生 model.round 事件，实际消耗模型额度。
+**验收：** 离线模式创建 session/run 并返回 OFFLINE；live 模式成功时产生 model.round 事件，实际消耗模型额度。
 
 ## 官方参考与阅读重点
 

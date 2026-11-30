@@ -10,6 +10,8 @@ class WorkshopTest {
     @Autowired Store store;
     @Autowired Knowledge knowledge;
     @Autowired Runs runs;
+    @Autowired Workflow workflow;
+    @Autowired SkillRegistry skills;
     static Identity a(){return new Identity("alice","a",Set.of("SCOPE_read","SCOPE_draft"));}
     static Identity b(){return new Identity("bob","b",Set.of("SCOPE_read","SCOPE_draft"));}
     static Identity reviewer(){return new Identity("reviewer","a",Set.of("SCOPE_read","SCOPE_approve"));}
@@ -25,5 +27,14 @@ class WorkshopTest {
         assertTrue(store.notes(b()).stream().noneMatch(m->m.containsValue(id)));
     }
     @Test void cancelledRunCannotPropose(){String sid=store.session(a());String rid=store.createRun(a(),sid,"draft","draft");store.start(rid);store.cancel(a(),rid);assertThrows(IllegalArgumentException.class,()->store.propose(a(),rid,"no"));}
+    @Test void ingestAndDelete(){
+        String id=knowledge.ingest(a(),"合成资料","lab://source","唯一检索词雪松石");
+        assertTrue(knowledge.search(a(),"雪松石").stream().anyMatch(h->h.id().startsWith(id+"#")));
+        assertFalse(knowledge.search(b(),"雪松石").stream().anyMatch(h->h.id().startsWith(id+"#")));
+        knowledge.delete(a(),id);
+        assertFalse(knowledge.search(a(),"雪松石").stream().anyMatch(h->h.id().startsWith(id+"#")));
+    }
+    @Test void workflowKeepsEvidenceOrder(){var result=workflow.compare(a(),List.of("研究规范","运维变更"));assertEquals(2,result.size());assertEquals("研究规范",result.getFirst().query());assertTrue(result.stream().allMatch(b->b.status().equals("OK")));}
+    @Test void reviewedSkillOnly(){assertTrue(skills.instructions("research").contains("Research"));assertEquals("",skills.instructions("../research"));}
     @Test void offlineEndToEnd() throws Exception {String sid=store.session(a());String rid=runs.submit(a(),sid,"研究规范","research",null);for(int i=0;i<100&&!Set.of("SUCCEEDED","FAILED").contains(store.state(rid));i++)Thread.sleep(50);assertEquals("SUCCEEDED",store.state(rid));assertFalse(store.history(a(),sid).isEmpty());assertTrue(store.events(a(),rid,0).stream().anyMatch(e->e.containsValue("model.offline")));}
 }

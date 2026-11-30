@@ -4,7 +4,7 @@
 
 生产系统最怕任务执行一半断电，以及重复审批导致操作执行两次。本章用一个可审查的无害写操作讲透。
 
-[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/Store.java)
+[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/Store.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -36,7 +36,7 @@ reviewer 通过 /approvals 读取待审文本及 digest，再 POST /apply 传回
 
 扩展：增加 steps 表与 checkpoint，模拟进程崩溃、重复投递与下游未知结果。审批时还要重新校验申请人与审批人的当前权限、操作版本和资源状态。只有具备真实恢复与撤销策略才适合生产。
 
-## 关键源码（节选；完整文件见顶部链接）
+## 源码精读
 
 ```java
     @Transactional
@@ -56,18 +56,19 @@ reviewer 通过 /approvals 读取待审文本及 digest，再 POST /apply 传回
 
 ```
 
-## 动手操作
-
-API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+## 实践操作
 
 ```text
+# 在服务启动后，另开终端进入 enterprise/workshop
+powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 19
+
 POST /api/sessions/{sid}/runs {"question":"合成测试笔记","mode":"draft"}
 GET /api/approvals  # reviewer
 POST /api/approvals/{id}/apply {"digest":"列表里的摘要"}
 GET /api/notes  # alice
 ```
 
-**预期与验收：** 申请与真实笔记分开；一次审批同库原子写入；重复或错误摘要拒绝；重启旧任务标 INTERRUPTED。
+**验收：** 申请与真实笔记分开；一次审批同库原子写入；重复或错误摘要拒绝；重启旧任务标 INTERRUPTED。
 
 ## 官方参考与阅读重点
 

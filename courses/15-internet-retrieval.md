@@ -4,7 +4,7 @@
 
 外部互联网也是知识来源，但公开网页的内容既可能错误也可能含有恶意指令。先掌握最小安全联网能力。
 
-[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/PublicWeb.java)
+[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/PublicWeb.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -36,7 +36,7 @@ PublicWeb.search 检查 enabled 与长度，然后 URLEncoder 编码 query，拼
 
 练习用两个来源回答一个可核实问题，验证引用与日期。再造一个包含恶意指令的测试页面，确保模型即使请求写入也被工具网关拒绝。对真实健康问题，公开资料只能辅助理解，不替代医生。
 
-## 关键源码（节选；完整文件见顶部链接）
+## 源码精读
 
 ```java
     PublicWeb(@Value("${lab.web.enabled:false}") boolean enabled){this.enabled=enabled;}
@@ -55,16 +55,17 @@ PublicWeb.search 检查 enabled 与长度，然后 URLEncoder 编码 query，拼
 
 ```
 
-## 动手操作
-
-API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+## 实践操作
 
 ```text
+# 在服务启动后，另开终端进入 enterprise/workshop
+powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 15
+
 mvn spring-boot:run "-Dspring-boot.run.arguments=--lab.web.enabled=true"
 POST /api/sessions/{sid}/runs {"question":"整理候选","mode":"web","publicQuery":"Java programming language"}
 ```
 
-**预期与验收：** 真实外部 API 可达时返回候选；默认关闭；无 publicQuery 拒绝；不接受任意 URL。
+**验收：** 真实外部 API 可达时返回候选；默认关闭；无 publicQuery 拒绝；不接受任意 URL。
 
 ## 官方参考与阅读重点
 

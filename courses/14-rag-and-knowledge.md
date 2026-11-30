@@ -4,7 +4,7 @@
 
 RAG 的核心是先查资料再回答。向量只是检索手段，数据库权限与证据才是企业系统真正的边界。
 
-[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/Knowledge.java)
+[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/Knowledge.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -36,35 +36,46 @@ cosine 分子是两个向量点积，分母是长度乘积；你不需要背公�
 
 真正的知识库还需要解析→切片→版本与权限元数据→索引→删除同步。扩展 20 份公开文档，用 PostgreSQL/pgvector 或 Elasticsearch 实现持久索引、BM25/RRF 混合和 rerank。构造 10 个已知正确文档的问题，计算 Recall@k，再比较结果。
 
-## 关键源码（节选；完整文件见顶部链接）
+## 真实文档入库
+
+POST /api/knowledge/docs 提交 title、source、text；Knowledge.ingest 按 400 个 Unicode 字符切块，相邻重叠 50，原文 ID 与 chunk 序号构成引用。owner 和 tenant 取自可信身份。DELETE /api/knowledge/docs/{id} 删除文档及块。实验不必安装向量数据库，先用自己输入的合成文本。
+
+## 源码精读
 
 ```java
+    @Transactional
+    public String ingest(Identity p,String title,String source,String text){
+        p.require("draft");
+        if(title==null||title.isBlank()||title.length()>160||source==null||source.length()>500||text==null||text.isBlank()||text.length()>10000)
+            throw new IllegalArgumentException("document size");
+        String id=Store.id();
+        db.update("INSERT INTO knowledge_docs VALUES (?,?,?,?,?)",id,p.tenant(),p.user(),title,source);
+        int[] cp=text.codePoints().toArray();
+        for(int i=0,seq=0;i<cp.length;i+=350,seq++){
+            int n=Math.min(400,cp.length-i);
+            db.update("INSERT INTO knowledge_chunks VALUES (?,?,?)",id,seq,new String(cp,i,n));
+            if(i+n==cp.length)break;
+        }
+        return id;
     }
-    public List<Hit> search(Identity p,String q){
-        p.require("read");if(q==null||q.isBlank()||q.length()>500)throw new IllegalArgumentException("query length");
-        // Authorization BEFORE embedding/retrieval. Only synthetic documents are sent to the optional embedding model.
-        List<Doc> allowed=DOCS.stream().filter(d->d.tenant().equals(p.tenant())).toList();
-        EmbeddingModel model=models.getIfAvailable();float[] query=model==null?null:model.embed(q);
-        return allowed.stream().map(d->{
-            double score=lexical(q,d.title()+d.text());
-            if(query!=null)score=.5*score+.5*Math.max(0,cosine(query,vectors.computeIfAbsent(d.id(),k->model.embed(d.title()+d.text()))));
-            return new Hit(d.id(),d.title(),d.text(),score);
-        }).filter(h->h.score()>0).sorted(Comparator.comparingDouble(Hit::score).reversed()).limit(3).toList();
-    }
-}
-
+    @Transactional
+    public void delete(Identity p,String id){
+        p.require("draft");
+        if(db.update("DELETE FROM knowledge_docs WHERE id=? AND tenant=? AND owner_id=?",id,p.tenant(),p.user())==0)throw Store.missing();
+        vectors.keySet().removeIf(k->k.startsWith(id+"#"));
 ```
 
-## 动手操作
-
-API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+## 实践操作
 
 ```text
+# 在服务启动后，另开终端进入 enterprise/workshop
+powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 14
+
 GET /api/knowledge?q=研究规范
 GET /api/knowledge?q=B_ONLY_SYNTHETIC_SECRET
 ```
 
-**预期与验收：** guide-1 可检索；alice 绝不取得 private-b；真实 Embedding 是显式开启的付费能力。
+**验收：** guide-1 可检索；alice 绝不取得 private-b；真实 Embedding 是显式开启的付费能力。
 
 ## 官方参考与阅读重点
 

@@ -4,7 +4,7 @@
 
 AI 是操作代理，不是身份来源。本章先用本地教学账户看清权限链，再迁移到真实 OAuth/OIDC。
 
-[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/SecurityConfig.java)
+[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/SecurityConfig.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -36,7 +36,7 @@ JWT 签名正确不等于权限永远有效。长任务需要执行时重新授�
 
 对浏览器 Cookie 会话应启用 CSRF 防护；本 API 无 Cookie 且关闭 CSRF，仅供机器调用教学。生产增加 TLS、限流、密钥管理、审计、数据清理与合规评审。测试使用合成资料。
 
-## 关键源码（节选；完整文件见顶部链接）
+## 源码精读
 
 ```java
     @Bean @Profile("oidc")
@@ -45,17 +45,18 @@ JWT 签名正确不等于权限永远有效。长任务需要执行时重新授�
 
 ```
 
-## 动手操作
-
-API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+## 实践操作
 
 ```text
+# 在服务启动后，另开终端进入 enterprise/workshop
+powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 18
+
 GET /api/sessions/{aliceSid}/history  # bob 身份，应 404
 GET /api/approvals  # alice 身份，应 403
 mvn spring-boot:run "-Dspring-boot.run.profiles=oidc"
 ```
 
-**预期与验收：** 本地账户权限隔离；OIDC 需配置真实 issuer/audience 并实际联调，不能以配置存在判定通过。
+**验收：** 本地账户权限隔离；OIDC 需配置真实 issuer/audience 并实际联调，不能以配置存在判定通过。
 
 ## 官方参考与阅读重点
 

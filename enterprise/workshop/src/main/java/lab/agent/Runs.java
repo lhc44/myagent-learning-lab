@@ -14,7 +14,7 @@ public class Runs implements AutoCloseable {
     Runs(Store store,AgentRuntime runtime,MeterRegistry metrics){this.store=store;this.runtime=runtime;this.metrics=metrics;}
     @Bean ApplicationRunner recover(){return args->store.interruptOld();}
     String submit(Identity p,String sid,String question,String mode,String publicQuery){
-        p.require("read");if(question==null||question.isBlank()||question.length()>2000||mode==null||!Set.of("chat","research","health","draft","web").contains(mode))throw new IllegalArgumentException("invalid request");
+        p.require("read");if(question==null||question.isBlank()||question.length()>2000||mode==null||!Set.of("chat","research","health","draft","web","mcp").contains(mode))throw new IllegalArgumentException("invalid request");
         if(mode.equals("draft"))p.require("draft");
         if(mode.equals("web")&&(publicQuery==null||publicQuery.isBlank()||publicQuery.length()>120))throw new IllegalArgumentException("explicit public query required");
         String rid=store.createRun(p,sid,question,mode);store.event(rid,"run.queued","queued");

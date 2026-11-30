@@ -4,7 +4,7 @@
 
 为什么有的 AI 能记住前文，而直接调用 API 却不能？因为应用在第二次模型请求时重新组织了上下文。
 
-[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/ContextBuilder.java)
+[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/ContextBuilder.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -36,39 +36,48 @@ memory 是用户明确保存的可修改事实或偏好，不应默认把整个�
 
 扩展：实现 token 估算器接口、摘要记录与原文引用，再加按问题召回旧轮次。测试数字/时间不能在摘要中变造；未配对的工具消息不能单独保留。最终比较最近窗口、摘要与召回三种策略的质量、费用与延迟。
 
-## 关键源码（节选；完整文件见顶部链接）
+## 查看实际组装出的上下文
+
+GET /api/sessions/{sid}/context?q=某问题 返回 View：recent 是完整问答；recalled 是旧轮次按字符二元组匹配后截取的摘录，带 turn#ID；explicitMemory 是用户显式记忆。AgentRuntime 将 View 重新组装给模型。这是抽取式压缩，不是生成式摘要。
+
+## 源码精读
 
 ```java
-    static int cost(Store.Turn t){return t.question().length()+t.answer().length()+16;}
-    static List<Store.Turn> recent(List<Store.Turn> newestFirst,int chars){
-        List<Store.Turn> out=new ArrayList<>();
-        for(var t:newestFirst){if(cost(t)>chars)break;out.add(t);chars-=cost(t);}
-        Collections.reverse(out);return List.copyOf(out);
+    record View(List<Store.Turn> recent,String recalled,String explicitMemory){}
+    View build(Identity p,String sid,String question){
+        var all=store.history(p,sid);
+        var kept=recent(all,3000);
+        Set<Long> keptIds=new HashSet<>();kept.forEach(t->keptIds.add(t.id()));
+        StringBuilder recall=new StringBuilder();
+        // Old raw turns remain in storage. The prompt receives relevant, clearly marked excerpts.
+        all.stream().filter(t->!keptIds.contains(t.id()))
+            .filter(t->Knowledge.lexical(question,t.question()+" "+t.answer())>0)
+            .sorted(Comparator.comparingDouble((Store.Turn t)->Knowledge.lexical(question,t.question()+" "+t.answer())).reversed())
+            .limit(3).forEach(t->recall.append("turn#").append(t.id()).append(" (excerpt) Q: ")
+                .append(Store.limit(t.question(),100)).append(" A: ").append(Store.limit(t.answer(),180)).append('\n'));
+        return new View(kept,recall.toString(),memories(p));
     }
-    List<Store.Turn> history(Identity p,String sid){return recent(store.history(p,sid),3000);}
     String memories(Identity p){
         StringBuilder b=new StringBuilder();
         for(var row:store.memories(p)){
             String text=row.get("TEXT_VALUE") instanceof String s?s:String.valueOf(row.get("text_value"));
             if(b.length()+text.length()+1>1000)break;b.append(text).append('\n');
         }return b.toString();
-    }
-}
-
 ```
 
-## 动手操作
-
-API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+## 实践操作
 
 ```text
+# 在服务启动后，另开终端进入 enterprise/workshop
+powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 13
+
 POST /api/memories {"text":"合成偏好：回答简洁"}
 GET /api/memories
 DELETE /api/memories/{id}
 GET /api/sessions/{sid}/history
 ```
 
-**预期与验收：** 同会话 recent 增长，跨会话隔离，记忆删除后不再从记忆表召回；重启保留历史。
+**验收：** 同会话 recent 增长，跨会话隔离，记忆删除后不再从记忆表召回；重启保留历史。
 
 ## 官方参考与阅读重点
 

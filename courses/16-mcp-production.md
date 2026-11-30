@@ -4,7 +4,7 @@
 
 本地 @Tool 已经能运行，为什么还要 MCP？它让工具可被其他应用独立发现与调用，不必共享 Java 进程。
 
-[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/mcp-server/src/main/java/lab/mcp/KnowledgeMcp.java)
+[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/mcp-server/src/main/java/lab/mcp/KnowledgeMcp.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -32,11 +32,15 @@ java -jar target/knowledge-mcp-1.0.0.jar 启动 HTTP。STDIO 使用 --spring.pro
 
 ## 16.4 自己动手桥接回 Agent
 
-目前独立 MCP 服务与主工程的本地工具并未连通。下一步按官方 MCP Client Starter 添加依赖，配置 streamable-http 连接，取得 ToolCallbackProvider；把它提供的回调按服务/工具白名单加入 AgentRuntime 的 allowed 数组。先用 public_guide 做一次真实端到端调用。
+现有主工程已经提供固定 MCP Client 适配，启动 mcp profile 后执行脚本第 16 章。RemoteGuide 选择唯一 public_guide，经本地工具入口执行。实际验证协议与调用结果。
 
 公网 MCP 应额外实现 OAuth、资源和工具授权、Origin 校验、TLS；本地固定公开资料实验不代表生产鉴权已完成。写联调记录：协议版本、客户端、传输、每个能力的实际结果。
 
-## 关键源码（节选；完整文件见顶部链接）
+## 主工程实际桥接 MCP
+
+MCP Client Starter 默认禁用。mcp profile 固定连接 127.0.0.1:8081/mcp。RemoteGuide 从 ToolCallbackProvider 选唯一 public_guide，执行传 {}，外层本地工具检查身份与预算。先启动 Server，再启动主工程，执行第 16 章脚本；协议仍需实测。
+
+## 源码精读
 
 ```java
     public static void main(String[] args){SpringApplication.run(KnowledgeMcp.class,args);}
@@ -50,11 +54,12 @@ java -jar target/knowledge-mcp-1.0.0.jar 启动 HTTP。STDIO 使用 --spring.pro
 
 ```
 
-## 动手操作
-
-API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+## 实践操作
 
 ```text
+# 在服务启动后，另开终端进入 enterprise/workshop
+powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 16
+
 cd mcp-server
 mvn package
 java -jar target/knowledge-mcp-1.0.0.jar
@@ -62,7 +67,7 @@ java -jar target/knowledge-mcp-1.0.0.jar
 npx @modelcontextprotocol/inspector
 ```
 
-**预期与验收：** 待实际 Inspector 联调确认：三要素均可列举、读取或调用；STDIO 不监听 Web 端口。
+**验收：** 待实际 Inspector 联调确认：三要素均可列举、读取或调用；STDIO 不监听 Web 端口。
 
 ## 官方参考与阅读重点
 

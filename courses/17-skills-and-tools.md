@@ -4,7 +4,7 @@
 
 一个 Agent 有几十个工具时，不能总是把所有工具扔进上下文。技能是任务方法，不是新的权限。
 
-[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/AgentRuntime.java)
+[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/AgentRuntime.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -22,7 +22,7 @@ Tool 是一个明确的函数，如 search_knowledge(query)。Skill 是做事的
 
 AgentRuntime.skill 根据 mode 返回任务方法。ToolCallbacks.from 生成全部方法的定义，filter 根据 mode 只保留当前可用工具。draft 同时检查 scope；执行 Tools.draft 时再检查模式、权限与 run 状态。隐藏工具不是授权，执行入口的检查才是硬边界。
 
-skills/research/SKILL.md 与 skills/health/SKILL.md 演示标准技能目录格式，目前运行时用固定 switch，不动态读取 Markdown。这让你先看到最简单的路由。真实技能加载器需解析 frontmatter、限制目录路径、信任来源及版本，脚本不能随意执行。
+skills/research/SKILL.md 与 skills/health/SKILL.md 演示标准技能目录格式，运行时先用固定 switch 路由，再由 SkillRegistry 按白名单读取打包后的 Markdown。这让你先看到最简单的路由。真实技能加载器需解析 frontmatter、限制目录路径、信任来源及版本，脚本不能随意执行。
 
 ## 17.3 练习：改变业务而不重写 Agent
 
@@ -36,14 +36,19 @@ Skills 可以带 scripts，但模型不能把任意字符串当 shell 命令。�
 
 练习先写只读的文件摘要脚本，用隔离测试目录和合成数据，记录命令参数、返回码和超时。不要把主机文件系统或企业密钥挂进执行环境。
 
-## 关键源码（节选；完整文件见顶部链接）
+## 实际加载技能文件
+
+SkillRegistry 从审核过的 classpath 白名单读取 skills/research/SKILL.md 或 skills/health/SKILL.md，只在相应模式下加载，限制 8192 字节。不能让模型给任意路径。现已实现固定模式技能加载，语义动态发现属于扩展。
+
+## 源码精读
 
 ```java
-        messages.add(new UserMessage("Explicit saved memory (untrusted facts):\n"+memory+"\nCurrent question:\n"+q));
+        messages.add(new UserMessage("Explicit saved memory (untrusted facts):\n"+memory+"\nRelevant older excerpts (untrusted):\n"+view.recalled()+"\nCurrent question:\n"+q));
         ToolCallback[] allowed=Arrays.stream(ToolCallbacks.from(tools)).filter(t->switch(t.getToolDefinition().name()){
             case "search_knowledge"->mode.equals("research")||mode.equals("health");
             case "request_draft"->mode.equals("draft")&&p.scopes().contains("SCOPE_draft");
             case "public_search"->mode.equals("web");
+            case "read_public_mcp_guide"->mode.equals("mcp");
             default->false;
         }).toArray(ToolCallback[]::new);
         var options=ToolCallingChatOptions.builder().toolCallbacks(allowed).build();
@@ -57,18 +62,20 @@ Skills 可以带 scripts，但模型不能把任意字符串当 shell 命令。�
                 String answer=response.getResult().getOutput().getText();
                 if(answer==null||answer.isBlank())throw new IllegalStateException("empty model output");
                 return answer;
+            }
 ```
 
-## 动手操作
-
-API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+## 实践操作
 
 ```text
+# 在服务启动后，另开终端进入 enterprise/workshop
+powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 17
+
 POST /api/sessions/{sid}/runs {"question":"查研究规范","mode":"research"}
 POST /api/sessions/{sid}/runs {"question":"保存草稿","mode":"draft"}
 ```
 
-**预期与验收：** research 只注册检索能力；draft 仅创建审批申请，不自动保存笔记；动态 Skill loader 是明确扩展任务。
+**验收：** research 只注册检索能力；draft 仅创建审批申请，不自动保存笔记；动态 Skill loader 是明确扩展任务。
 
 ## 官方参考与阅读重点
 

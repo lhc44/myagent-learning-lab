@@ -4,7 +4,7 @@
 
 把原型部署出去之前，你需要证明它可启动、可隔离、可恢复、可停止，并知道哪里仍然没有实现。
 
-[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/Dockerfile)
+[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/Dockerfile) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -22,7 +22,7 @@ mvn clean verify 先构建与运行测试，再产生 target/agent-workshop-1.0.
 
 功能：真实模型与授权业务工具、知识库与可追溯引用、明确的失败提示。安全：真实身份、细粒度授权、私有数据处理、工具审批、网络边界。运行：并发、限流、超时、备份恢复、日志、监控、灰度回滚与紧急停止。
 
-课程代码仍缺精确 token 管理、自动摘要、真实文档索引、通用联网防护、动态 Skills、MCP Client、分布式任务恢复、完整 OAuth 联调、模型评估与真实压测。清楚列出差距比把 Demo 宣称为生产系统更专业。
+课程代码仍缺精确 token 管理、自动摘要、持久向量索引、通用联网防护、动态技能发现、MCP 联调、分布式任务恢复、完整 OAuth 联调、模型评估与真实压测。清楚列出差距比把 Demo 宣称为生产系统更专业。
 
 ## 22.3 换成自己的业务
 
@@ -36,9 +36,9 @@ mvn clean verify 先构建与运行测试，再产生 target/agent-workshop-1.0.
 
 先在测试环境完整演示：真实模型调用→RAG 引用→上下文持久化→安全拒绝→审批→取消或恢复→指标与回滚。再由业务、安全与合规负责人评审。完成这些实现和验证才具备企业上线条件，阅读本身不自动获得上线能力。
 
-## 关键源码（节选；完整文件见顶部链接）
+## 源码精读
 
-```dockerfile
+```text
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 RUN mkdir /app/data && chown -R 10001:10001 /app
@@ -49,9 +49,7 @@ ENTRYPOINT ["java","-jar","/app/app.jar"]
 
 ```
 
-## 动手操作
-
-API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+## 实践操作
 
 ```text
 mvn clean verify
@@ -59,7 +57,7 @@ docker build -t agent-workshop .
 docker run --rm -p 127.0.0.1:8080:8080 -e SERVER_ADDRESS=0.0.0.0 agent-workshop
 ```
 
-**预期与验收：** 构建与容器启动必须实际测试；默认仅本机演示，不能直接公开。
+**验收：** 构建与容器启动必须实际测试；默认仅本机演示，不能直接公开。
 
 ## 官方参考与阅读重点
 

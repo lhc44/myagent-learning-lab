@@ -13,6 +13,20 @@ public class ContextBuilder {
         Collections.reverse(out);return List.copyOf(out);
     }
     List<Store.Turn> history(Identity p,String sid){return recent(store.history(p,sid),3000);}
+    record View(List<Store.Turn> recent,String recalled,String explicitMemory){}
+    View build(Identity p,String sid,String question){
+        var all=store.history(p,sid);
+        var kept=recent(all,3000);
+        Set<Long> keptIds=new HashSet<>();kept.forEach(t->keptIds.add(t.id()));
+        StringBuilder recall=new StringBuilder();
+        // Old raw turns remain in storage. The prompt receives relevant, clearly marked excerpts.
+        all.stream().filter(t->!keptIds.contains(t.id()))
+            .filter(t->Knowledge.lexical(question,t.question()+" "+t.answer())>0)
+            .sorted(Comparator.comparingDouble((Store.Turn t)->Knowledge.lexical(question,t.question()+" "+t.answer())).reversed())
+            .limit(3).forEach(t->recall.append("turn#").append(t.id()).append(" (excerpt) Q: ")
+                .append(Store.limit(t.question(),100)).append(" A: ").append(Store.limit(t.answer(),180)).append('\n'));
+        return new View(kept,recall.toString(),memories(p));
+    }
     String memories(Identity p){
         StringBuilder b=new StringBuilder();
         for(var row:store.memories(p)){

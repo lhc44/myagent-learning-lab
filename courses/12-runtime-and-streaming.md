@@ -4,7 +4,7 @@
 
 让程序不只是回答一次，而是决定接下来查什么。把任务生命周期和模型生命周期区分开来。
 
-[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/AgentRuntime.java)
+[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/AgentRuntime.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -36,7 +36,7 @@ GET /runs/{id}/events 返回持久化事件，after 参数以 seq 为游标。/s
 
 先发起 research，再轮询 events；找到 model.round 和 tool.called 的顺序。离线模式不会产生模型轮次，因此真实调用是本节必做。把 MAX_ROUNDS 改小，再让模型执行多步骤任务；观察 FAILED，而非无限循环。扩展练习：按官方 streaming 示例聚合响应后再执行工具，并增加 text.delta 事件。
 
-## 关键源码（节选；完整文件见顶部链接）
+## 源码精读
 
 ```java
         Prompt prompt=new Prompt(messages,options);
@@ -57,19 +57,22 @@ GET /runs/{id}/events 返回持久化事件，after 参数以 seq 为游标。/s
         }
         throw new IllegalStateException("round budget");
     }
+}
+
 ```
 
-## 动手操作
-
-API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+## 实践操作
 
 ```text
+# 在服务启动后，另开终端进入 enterprise/workshop
+powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 12
+
 GET /api/runs/{id}/events?after=0
 GET /api/runs/{id}/stream?after=0
 POST /api/runs/{id}/cancel
 ```
 
-**预期与验收：** 事件带 seq；重读不会触发第二次运行。真实模型工具调用在预算内完成，取消后的新工具请求被拒。
+**验收：** 事件带 seq；重读不会触发第二次运行。真实模型工具调用在预算内完成，取消后的新工具请求被拒。
 
 ## 官方参考与阅读重点
 

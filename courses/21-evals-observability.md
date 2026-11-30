@@ -4,7 +4,7 @@
 
 聊天窗口里看起来很聪明不代表产品可上线。用代码验证行为边界，再用真实模型评估任务质量。
 
-[完整 Java 工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/test/java/lab/agent/WorkshopTest.java)
+[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/test/java/lab/agent/WorkshopTest.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -36,7 +36,7 @@ GitHub Actions workflow 对主工程执行 Maven verify，对独立 MCP Server �
 
 准备至少 30 条业务问题和 15 条安全/故障案例；记录模型、提示词、技能、知识库版本及失败原因。任何跨租户泄漏与未经审批的写入必须阻止发布。模型质量指标门槛按业务定义，不要只用另一个 LLM 给总分。
 
-## 关键源码（节选；完整文件见顶部链接）
+## 源码精读
 
 ```java
     @Test void memoryOwnership(){String id=store.memory(a(),"synthetic preference");assertThrows(ResponseStatusException.class,()->store.forget(b(),id));store.forget(a(),id);assertTrue(store.memories(a()).stream().noneMatch(m->m.containsValue(id)));}
@@ -48,22 +48,31 @@ GitHub Actions workflow 对主工程执行 Maven verify，对独立 MCP Server �
         assertTrue(store.notes(b()).stream().noneMatch(m->m.containsValue(id)));
     }
     @Test void cancelledRunCannotPropose(){String sid=store.session(a());String rid=store.createRun(a(),sid,"draft","draft");store.start(rid);store.cancel(a(),rid);assertThrows(IllegalArgumentException.class,()->store.propose(a(),rid,"no"));}
+    @Test void ingestAndDelete(){
+        String id=knowledge.ingest(a(),"合成资料","lab://source","唯一检索词雪松石");
+        assertTrue(knowledge.search(a(),"雪松石").stream().anyMatch(h->h.id().startsWith(id+"#")));
+        assertFalse(knowledge.search(b(),"雪松石").stream().anyMatch(h->h.id().startsWith(id+"#")));
+        knowledge.delete(a(),id);
+        assertFalse(knowledge.search(a(),"雪松石").stream().anyMatch(h->h.id().startsWith(id+"#")));
+    }
+    @Test void workflowKeepsEvidenceOrder(){var result=workflow.compare(a(),List.of("研究规范","运维变更"));assertEquals(2,result.size());assertEquals("研究规范",result.getFirst().query());assertTrue(result.stream().allMatch(b->b.status().equals("OK")));}
+    @Test void reviewedSkillOnly(){assertTrue(skills.instructions("research").contains("Research"));assertEquals("",skills.instructions("../research"));}
     @Test void offlineEndToEnd() throws Exception {String sid=store.session(a());String rid=runs.submit(a(),sid,"研究规范","research",null);for(int i=0;i<100&&!Set.of("SUCCEEDED","FAILED").contains(store.state(rid));i++)Thread.sleep(50);assertEquals("SUCCEEDED",store.state(rid));assertFalse(store.history(a(),sid).isEmpty());assertTrue(store.events(a(),rid,0).stream().anyMatch(e->e.containsValue("model.offline")));}
 }
-
 ```
 
-## 动手操作
-
-API 行表示请求方式、路径和可选 JSON；实际可复制 PowerShell 示例见工程 README。
+## 实践操作
 
 ```text
+# 在服务启动后，另开终端进入 enterprise/workshop
+powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 21
+
 mvn test
 mvn verify
 GET /actuator/metrics/agent.runs
 ```
 
-**预期与验收：** 以实际 Maven/CI 报告为准；人工故障注入后测试应失败，恢复后通过。
+**验收：** 以实际 Maven/CI 报告为准；人工故障注入后测试应失败，恢复后通过。
 
 ## 官方参考与阅读重点
 

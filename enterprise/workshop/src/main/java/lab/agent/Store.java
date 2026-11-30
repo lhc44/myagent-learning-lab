@@ -20,10 +20,10 @@ public class Store {
         p.require("read");
         if(db.queryForObject("SELECT COUNT(*) FROM sessions WHERE id=? AND owner_id=? AND tenant=?",Integer.class,sid,p.user(),p.tenant())==0) throw missing();
     }
-    record Turn(String question,String answer){}
+    record Turn(long id,String question,String answer){ Turn(String q,String a){this(0,q,a);} }
     List<Turn> history(Identity p,String sid){
         own(p,sid);
-        return db.query("SELECT question,answer FROM turns WHERE session_id=? ORDER BY id DESC LIMIT 100",(r,i)->new Turn(r.getString(1),r.getString(2)),sid);
+        return db.query("SELECT id,question,answer FROM turns WHERE session_id=? ORDER BY id DESC LIMIT 100",(r,i)->new Turn(r.getLong(1),r.getString(2),r.getString(3)),sid);
     }
     String memory(Identity p,String value){
         p.require("read");if(value==null||value.isBlank()||value.length()>500)throw new IllegalArgumentException("memory length");
