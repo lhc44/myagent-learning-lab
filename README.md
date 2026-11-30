@@ -46,7 +46,7 @@
 | 八、上线与迁移 | [第 21 章](courses/21-evals-observability.md) | 评估、安全测试与可观测性 | 用证据判断系统是否真的变好，而不是凭聊天感觉。 |
 | 八、上线与迁移 | [第 22 章](courses/22-deployment-and-capstone.md) | 部署、发布与业务迁移毕业项目 | 以一个可部署的系统证明知识迁移能力。 |
 
-[生产工程篇实施指南](enterprise/README.md) · [上线验收矩阵](enterprise/ACCEPTANCE.md)
+[生产工程篇实施指南](enterprise/README.md) · [上线验收矩阵](enterprise/ACCEPTANCE.md) · [Java 可执行核心实验](enterprise/core-lab/README.md)
 
 ## 30 秒本地快速体验
 

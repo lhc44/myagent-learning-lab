@@ -39,3 +39,7 @@ POST /sessions；POST /sessions/{id}/runs；GET /runs/{id}/events（SSE）；POS
 第 11 章建立真实模型调用；第 12–13 章实现会话、流式事件和预算；第 14–17 章加入检索、互联网和 MCP/Skills；第 18–20 章完善身份与持久化执行；第 21–22 章进行测试与部署。先用合成数据和模拟执行器测试，再接授权的真实系统。每章提交代码、测试和失败分析；先看 [验收矩阵](ACCEPTANCE.md)。
 
 官方框架版本依据：[Spring AI 2.1 GA](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/)；[Spring Boot](https://spring.io/projects/spring-boot)。
+
+## 可执行 Java 核心实验
+
+[CoreLab](core-lab/README.md)：不消耗模型额度，用 12 个断言验证上下文裁剪、预算、租户隔离和审批绑定。
