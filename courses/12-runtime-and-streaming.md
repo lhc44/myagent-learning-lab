@@ -1,10 +1,8 @@
-# 第 12 章：Agent Runtime、流式输出与运行预算
+# 第 12 章：工具调用与 Agent Runtime：从一次问答到多轮执行
 
-> 五、Java 生产工程 · 建议 2–4 小时：讲解、运行、修改、验证
+> 五、Java 生产工程 · 建议 2–4 小时 · 理解、手写、运行、验证
 
-让程序不只是回答一次，而是决定接下来查什么。把任务生命周期和模型生命周期区分开来。
-
-[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/AgentRuntime.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
+[工程启动指南](../enterprise/build-along/README.md) · [完整源码](../enterprise/build-along/stages/12/main/lab/build/StageRuntime.java) · [实验脚本](../enterprise/build-along/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -12,73 +10,87 @@
 - 理解 Spring AI 2.x 的手动与自动执行区别
 - 用真实请求观察轮数预算、取消与事件回放
 
-## 12.1 一次工具调用到底发生什么
+## 1. 为什么需要工具
 
-假设用户问研究规范。模型收到问题及 search_knowledge 定义，输出调用意图（工具名、参数、调用 ID），并没有执行 Java。Runtime 把请求交给 ToolCallingManager，Java 方法返回真实证据。工具执行结果与上一条模型请求配对进入下一次 Prompt。模型看到结果才形成答案。
+用户问「按照我们的研究规范，我该怎样引用资料？」训练数据无法保证知道我们的规则，所以增加 read_guide，只返回固定合成指南 G1。模型获得名称、描述及参数 Schema，不会直接运行 Java。第一次模型响应可能包含 assistant.tool_calls：name=read_guide、arguments={}、id=call_1，这不是最终答案。
 
-在 2.x 中 ChatModel 不自动执行工具，ChatClient 通常通过 ToolCallingAdvisor 自动循环。我们的实现选 ChatModel，是为了让你看清控制权在哪里。切换为 ChatClient 时不能再手动执行同一请求。
+## 2. 完整两轮消息
 
-## 12.2 代码怎么串起来
+第一轮：system、user、tools 定义→模型返回工具请求。运行时校验并执行 guide()，将结果作为匹配 call_1 的 tool 消息。第二轮输入包括原问题、assistant 工具请求、tool 结果；模型据此继续调用或回答。只把工具结果当新的 user 消息会丢失协议关联。Spring AI 的 conversationHistory() 保留对应消息。
 
-打开 AgentRuntime.java，找到 ToolCallbacks.from(tools)。它从 Java @Tool 方法产生 Schema 与回调。filter 根据模式挑选允许的工具，然后 ToolCallingChatOptions 把它们交给模型。Prompt 首轮包含 system、历史、当前 user。
+## 3. 逐步改造代码
 
-for 循环先检查任务状态，再 model.call(prompt)。response.hasToolCalls() 为 false 时返回最终文本；否则 manager.executeToolCalls 执行并提供 conversationHistory，下一轮把它作为完整消息列表。注意，不要只把工具结果写成普通 user 消息。
+从第 11 章复制 StageRuntime，加入 @Tool 的 Tools 内部类（每个请求创建一个实例，预算与身份不共享）。ToolCallbacks.from(tools) 产生回调及 Schema；按 mode 筛选允许的回调；ToolCallingChatOptions 把目录放入 Prompt。调用 ChatModel.call 后检查 hasToolCalls()，有请求就通过 ToolCallingManager.executeToolCalls 执行，再用 result.conversationHistory() 构造下一次 Prompt。无调用时提取最终文本。Tools.use() 在真正执行时再次检查模式和预算，不以目录可见性作为安全保证。
 
-## 12.3 为什么需要任务队列和预算
+## 4. 如何避免无限循环和异常副作用
 
-Runs 的线程池只有两个 worker，等待队列最多 16，避免无限排队。每次任务写入 QUEUED，worker 原子领取后变 RUNNING，正常完成写 SUCCEEDED，异常写 FAILED。MAX_ROUNDS=4 和 MAX_TOOLS=6 分别限制推理与工具执行；一个响应可能有多个工具，所以只限制模型轮次不够。
+MAX_ROUNDS=4、MAX_TOOLS=3；第 4 轮仍要求工具时不执行，工具预算用尽拒绝。轮数、工具次数、总耗时、Token、费用、并发是不同预算。模型调用超时不等于下游写入失败；本章只做只读工具。生产还要按供应商结束原因判断截断/内容过滤，不能仅凭没有 tool_calls 就认定成功，并实现每用户/任务的总费用与时间限制。
 
-这里的工具调用总数在实际方法入口扣减；达到预算后的后续调用不执行业务。生产还需精确 token/费用、总时间和按用户并发配额。模型请求最多 30 秒且关闭自动重试；取消后不再接受新的工具调用，但已经开始的外部动作不能保证撤回。
+## 5. 真正的流式输出是另一条路径
 
-## 12.4 事件流实验
+新增 TextStream.java：ChatModel.stream(new Prompt(question)) 返回 Flux<ChatResponse>，过滤空文本，发送 SSE text.delta，结束时发送 stream.completed；离线用两段固定文本，真实模型才返回生成增量。每段不是必然等于一个 Token。subscription 与 SseEmitter 生命周期绑定。这个接口只允许 chat，不执行工具。工具参数流可能分多个片段，必须聚合完整调用后校验和执行；不能每片执行一次。第 19 章的任务事件流是另一回事。
 
-GET /runs/{id}/events 返回持久化事件，after 参数以 seq 为游标。/stream 以 SSE 格式回放一批已有事件并结束。断线重连只读取事件，不重新执行任务。SSE 不是模型 token 流；模型流式接口需要聚合完整工具参数后再执行。
+## 6. 运行并自己增加一个工具
 
-先发起 research，再轮询 events；找到 model.round 和 tool.called 的顺序。离线模式不会产生模型轮次，因此真实调用是本节必做。把 MAX_ROUNDS 改小，再让模型执行多步骤任务；观察 FAILED，而非无限循环。扩展练习：按官方 streaming 示例聚合响应后再执行工具，并增加 text.delta 事件。
+启动 -Dlesson=12，脚本请求 guide 模式。OFFLINE 应包含 Guide G1、tool:read_guide；live 下观察 model.round 和 tool 事件（模型是否选择工具并非确定）。另向 POST /api/text-stream 发送 {"question":"Hello","mode":"chat"}，curl -N 可看到 text.delta 和 stream.completed。若 PowerShell 的 JSON 引号有兼容问题，用 UTF-8 request.json 配合 curl.exe --data-binary @request.json。新增 get_project_code 只读工具，挂载到指定模式且 use() 再校验，编写一个正例与一个拒绝反例。
 
-## 源码精读
+## 逐步源码与运行命令
+
+### 关键代码
+
+实际源码节选，请结合本章完整文件读，不是可单独运行的伪代码。
 
 ```java
-        Prompt prompt=new Prompt(messages,options);
-        for(int round=0;round<MAX_ROUNDS;round++){
-            if(!"RUNNING".equals(store.state(rid)))throw new IllegalStateException("cancelled");
-            store.event(rid,"model.round","round "+(round+1));
-            ChatResponse response=model.call(prompt);
-            if(!response.hasToolCalls()){
-                String answer=response.getResult().getOutput().getText();
-                if(answer==null||answer.isBlank())throw new IllegalStateException("empty model output");
-                return answer;
-            }
-            if(round==MAX_ROUNDS-1)throw new IllegalStateException("round budget");
-            // Re-check at every actual tool entry, not merely discovery.
-            var result=manager.executeToolCalls(prompt,response);
-            if(result.returnDirect())throw new IllegalStateException("unexpected direct tool return");
-            prompt=new Prompt(result.conversationHistory(),options);
-        }
-        throw new IllegalStateException("round budget");
-    }
+var options=ToolCallingChatOptions.builder().toolCallbacks(callbacks).build();
+var manager=ToolCallingManager.builder().build();
+Prompt prompt=new Prompt(messages,options);
+for(int i=0;i<MAX_ROUNDS;i++){
+    events.add("model.round:"+(i+1));
+    ChatResponse response=model.call(prompt);
+    if(!response.hasToolCalls())return new Reply(text(response),"LIVE",List.copyOf(events));
+    if(i==MAX_ROUNDS-1)throw new IllegalStateException("round budget exhausted");
+    var result=manager.executeToolCalls(prompt,response);
+    if(result.returnDirect())throw new IllegalStateException("unexpected direct result");
+    prompt=new Prompt(result.conversationHistory(),options);
 }
-
 ```
 
-## 实践操作
+先追踪数据和控制权，再对照源码自行修改。
 
-```text
-# 在服务启动后，另开终端进入 enterprise/workshop
-powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 12
+### 启动和验证
 
-GET /api/runs/{id}/events?after=0
-GET /api/runs/{id}/stream?after=0
-POST /api/runs/{id}/cancel
+先阅读本章实践条件，再使用命令。真实服务需单独配置。
+
+```bash
+# 仓库根目录，先停止上一章服务
+mvn -f enterprise/build-along/pom.xml -Dlesson=12 clean test
+mvn -f enterprise/build-along/pom.xml -Dlesson=12 spring-boot:run
+# 另开 PowerShell，仍在仓库根目录
+powershell -ExecutionPolicy Bypass -File enterprise/build-along/scripts/lesson.ps1 -Chapter 12
 ```
 
-**验收：** 事件带 seq；重读不会触发第二次运行。真实模型工具调用在预算内完成，取消后的新工具请求被拒。
+离线只证明确定性工程行为，真实模型、外部服务与部署必须单独实测。
 
-## 官方参考与阅读重点
+### 文本 SSE
 
-- [Spring AI ChatModel 工具调用](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html) — 手动工具循环与 conversationHistory
-- [ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html) — 自动执行循环
-- [Spring AI 可观测性](https://docs.spring.io/spring-ai/reference/observability/index.html) — 追踪与模型指标
+独立文本流；源码 TextStream.java。
+
+```http
+POST /api/text-stream
+Content-Type: application/json
+
+{"question":"Hello","mode":"chat"}
+
+# SSE: event: text.delta / event: stream.completed
+```
+
+文本片段不是完整工具请求。
+
+## 官方依据与阅读重点
+
+- [ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html) — 真实执行循环
+- [ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html) — 自动循环
+- [ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html) — stream 与 call
 
 ---
-[返回目录](../README.md) · [上一章](11-production-architecture.md) · [下一章](13-context-session-memory.md)
+[← 上一章](11-production-architecture.md) · [返回目录](../README.md) · [下一章 →](13-context-session-memory.md)

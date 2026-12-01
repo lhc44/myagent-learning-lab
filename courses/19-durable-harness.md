@@ -1,10 +1,8 @@
-# 第 19 章：持久化 Harness：长任务、审批与恢复
+# 第 19 章：持久化 Harness：后台任务、审批、幂等与恢复
 
-> 七、安全与可靠运行 · 建议 2–4 小时：讲解、运行、修改、验证
+> 七、安全与可靠运行 · 建议 2–4 小时 · 理解、手写、运行、验证
 
-生产系统最怕任务执行一半断电，以及重复审批导致操作执行两次。本章用一个可审查的无害写操作讲透。
-
-[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/Store.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
+[工程启动指南](../enterprise/workshop/README.md) · [完整源码](../enterprise/workshop/src/main/java/lab/agent/Store.java) · [实验脚本](../enterprise/workshop/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -12,31 +10,35 @@
 - 实际运行审批、改参数、重复提交和跨租户测试
 - 理解为什么外部业务写入还需要 Outbox 与对账
 
-## 19.1 为什么不能用聊天历史作为任务状态
+## 1. 为什么从同步接口升级
 
-模型说“我已经保存了”不是数据库事实。任务状态是 QUEUED→RUNNING→SUCCEEDED/FAILED/CANCELLED，审批状态是 PENDING→APPLIED。两个状态独立。Agent 只允许提议保存笔记；审批人决定是否执行，实际 notes 表才是结果。
+第 18 章可以同步聊天，但关闭进程就失去内存；长任务可能多轮检索、等待人工、跨天恢复。Harness 是围绕模型的运行与控制程序，包括任务、上下文、工具、预算、安全、事件和恢复，不是模型参数。迁移到 workshop：StageApi→Api；StageRuntime→AgentRuntime；ContextState→Store+ContextBuilder；Knowledge、Identity 保持职责，数据改为 JDBC。接口从 /chat 变成 /sessions/{sid}/runs 提交任务、返回 run ID，再查 /runs/{id}。内存资料不自动迁移。
 
-Runs 启动时标记旧 QUEUED/RUNNING 为 INTERRUPTED，避免不知上一轮执行到哪里就盲目重跑。本项目没有自动从精确 checkpoint 恢复；下一步需要持久化每个任务步骤和消息、Worker lease 与幂等键。
+## 2. 为什么拆开数据库表
 
-## 19.2 人工审批的真实代码
+schema.sql：sessions 保存 owner/tenant；turns 存完成问答；memories 存显式记忆；runs 存问题、状态、结果；events 存 run_id 与序号；approvals 存待批准参数和摘要；notes 是无害写入结果；knowledge_docs/chunks 存资料。会话历史不是执行进度。两个 run 在同一 session 的提交顺序不一定等于完成顺序，生产用每会话队列、版本锁。
 
-Store.propose 在事务中锁住 run 行，检查它仍是 RUNNING，然后对动作版本、租户、申请人及草稿计算 SHA-256 摘要，写入 PENDING 与有效期。相同 run 和摘要重复请求复用同一申请。摘要绑定具体参数，不是加密密钥。
+## 3. 异步状态如何变化
 
-reviewer 通过 /approvals 读取待审文本及 digest，再 POST /apply 传回 digest。Store.approve 锁住审批行，检查审批人与申请人不同、租户相同、未过期、状态仍是 PENDING、摘要匹配；在同一数据库事务里 INSERT notes 并 UPDATE approval。这就是本地一次副作用的原子性。
+Runs.submit 校验并插入 QUEUED，有界线程池领取；Store.start 使用 UPDATE WHERE state=QUEUED 原子进入 RUNNING；Runtime 执行模型和工具；finish 事务更新 SUCCEEDED、turn 和事件；异常 FAILED，取消 CANCELLED。GET /events?after=seq 拉增量，/stream 有限 SSE 事件回放，不是文本 token 流。断线后按 seq 继续，不重复提交任务；取消不能撤回已开始的外部操作。
 
-## 19.3 完整动手流程
+## 4. 真的写操作怎样审批
 
-用 alice 创建 session，提交 mode=draft、question=写一条合成测试笔记。离线适配器也会实际写审批记录。检查 alice /notes，尚无该笔记。用 reviewer 查 /approvals，找到申请 id 和 digest，提交 apply；回到 alice /notes，确认笔记只出现一次。
+request_draft 不直接写 notes；Store.propose 校验 draft scope 和 RUNNING，行锁保护创建，计算包含操作版本、租户、owner、正文的 SHA-256 digest，相同 run+digest 复用。Digest 绑定内容而非授权证明。reviewer 必须具 approve scope、同租户、不是本人；提交 id+digest，Store.approve 检查 PENDING、有效期、摘要，行锁后同一事务插入 notes 并置 APPLIED。再次提交 409。当前实验只保证同库无害写入，尚未处理已有 PENDING 的取消与实时权限撤销；生产必须补齐。
 
-再次提交同一申请应 409；将 digest 改错也应 409（最好在批准前验证）；用 bob 看笔记应为空。取消任务后不能再生成新申请。已有待审申请并不自动随任务取消撤销，生产需定义撤销策略。
+## 5. 为什么不能盲目重试
 
-## 19.4 为什么不能直接拿本地事务去调用远程 API
+外部写接口超时可能尚未执行、已执行但回复丢失、仍执行中，应进入 UNKNOWN 并通过业务幂等键或查询实际结果对账。Outbox 把执行意图与业务事务一起持久化，再由 Worker 至少一次投递；下游按稳定业务键幂等，不承诺跨系统 exactly-once。当前启动 interruptOld 将旧 QUEUED/RUNNING 标为 INTERRUPTED，防止未知写入重放，不是自动断点续跑。真正恢复需要保存步骤输入输出引用、模型轮次、工具调用 ID、预算、租约与审批状态，并重查权限。
 
-数据库事务不能回滚已发出的邮件、付款或远程服务器命令。应在本地事务写审批消费与 Outbox 执行意图，Worker 按稳定幂等键调用下游，记录执行结果。请求超时标 UNKNOWN，对账确认后决定重试；不是看到异常就再执行。
+## 6. 亲手迁移、验证、扩展
 
-扩展：增加 steps 表与 checkpoint，模拟进程崩溃、重复投递与下游未知结果。审批时还要重新校验申请人与审批人的当前权限、操作版本和资源状态。只有具备真实恢复与撤销策略才适合生产。
+进入 enterprise/workshop，先 mvn clean test、mvn spring-boot:run；跑旧第 11、13 章脚本确认接口映射，再跑 scripts/lesson.ps1 -Chapter 19。错误摘要 409、正确审批 notes 出现、重复 409。重启后会话与记录仍可读；模拟旧 RUNNING，确认启动标 INTERRUPTED。不要把示例换为真实付款或删除。课后先扩展 WAITING_APPROVAL、参数 canonical JSON、权限撤销检查，再做 Outbox、稳定幂等键和 UNKNOWN 对账测试；实际可靠恢复与外部副作用需测试环境联调。
 
-## 源码精读
+## 逐步源码与运行命令
+
+### 关键代码
+
+实际源码节选，请结合本章完整文件读，不是可单独运行的伪代码。
 
 ```java
     @Transactional
@@ -56,25 +58,27 @@ reviewer 通过 /approvals 读取待审文本及 digest，再 POST /apply 传回
 
 ```
 
-## 实践操作
+先追踪数据和控制权，再对照源码自行修改。
 
-```text
-# 在服务启动后，另开终端进入 enterprise/workshop
+### 启动和验证
+
+先阅读本章实践条件，再使用命令。真实服务需单独配置。
+
+```bash
+cd enterprise/workshop
+mvn clean test
+mvn spring-boot:run
+# 另开 PowerShell 进入 enterprise/workshop
 powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 19
-
-POST /api/sessions/{sid}/runs {"question":"合成测试笔记","mode":"draft"}
-GET /api/approvals  # reviewer
-POST /api/approvals/{id}/apply {"digest":"列表里的摘要"}
-GET /api/notes  # alice
 ```
 
-**验收：** 申请与真实笔记分开；一次审批同库原子写入；重复或错误摘要拒绝；重启旧任务标 INTERRUPTED。
+离线只证明确定性工程行为，真实模型、外部服务与部署必须单独实测。
 
-## 官方参考与阅读重点
+## 官方依据与阅读重点
 
-- [Anthropic 长任务 Harness](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents) — 持久状态与阶段进度
-- [OWASP GenAI Security](https://genai.owasp.org/) — 注入、过度授权、数据泄露
-- [Spring Security JWT Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html) — JWT 验证与权限映射
+- [Anthropic Effective Harnesses](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents) — 任务状态和进度
+- [Spring AI Tool Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html) — 框架工具确认
+- [Spring 事务](https://docs.spring.io/spring-framework/reference/data-access/transaction.html) — 事务边界
 
 ---
-[返回目录](../README.md) · [上一章](18-identity-and-security.md) · [下一章](20-workflow-and-multi-agent.md)
+[← 上一章](18-identity-and-security.md) · [返回目录](../README.md) · [下一章 →](20-workflow-and-multi-agent.md)

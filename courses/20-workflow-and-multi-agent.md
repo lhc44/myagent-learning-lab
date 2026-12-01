@@ -1,10 +1,8 @@
-# 第 20 章：工作流、子智能体与 A2A
+# 第 20 章：工作流、子智能体与 A2A：如何选编排方式
 
-> 七、安全与可靠运行 · 建议 2–4 小时：讲解、运行、修改、验证
+> 七、安全与可靠运行 · 建议 2–4 小时 · 理解、手写、运行、验证
 
-多智能体并不是企业级的同义词。先学会用可预测的工作流组织任务，再考虑智能体之间的委派。
-
-[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/Workflow.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
+[工程启动指南](../enterprise/workshop/README.md) · [完整源码](../enterprise/workshop/src/main/java/lab/agent/Workflow.java) · [实验脚本](../enterprise/workshop/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -12,35 +10,31 @@
 - 学会把任务状态、工具与模型上下文隔离
 - 设计带预算的子任务及结果合并
 
-## 20.1 什么时候需要多智能体
+## 1. 不要从多 Agent 开始
 
-查一个订单或健康记录通常只需要一次查询；搜三份独立公开资料适合并行；跨部门长任务可能需要委派。不能因为有多个角色名称就认为系统更智能。固定 Workflow 由程序决定步骤，Agent 则在给定工具与约束内动态决定下一步。
+用户要对比两份固定资料时，可以两个查询并行再汇总，不需要多个模型互相讨论。固定顺序 Prompt chaining、分类 Routing、独立任务 Parallelization、动态 Orchestrator-worker、有限评估改进 Evaluator-optimizer 是不同模式。只有任务需要动态规划时才使用 Agent。
 
-Anthropic 常见模式包括 chaining、routing、parallelization、orchestrator-workers、evaluator-optimizer。它们可以组合，重点是复杂度要有实际收益。
+## 2. 读懂真实 Workflow.compare
 
-## 20.2 先观察已经有的路由
+接收恰好两条短 query，先 p.require(read)，为每条创建 Callable，使用有界线程池与 invokeAll(...,15s)。EvidenceBatch 保存 query/status/evidence；某个失败保留 FAILED_OR_TIMEOUT，其他结果仍返回，不能把失败当成成功或没资料。Api POST /api/workflow/compare。当前是实际并行检索 Workflow，不调用多个模型。
 
-主工程的 mode 与 AgentRuntime.skill 就是简单 routing：不同任务共享模型和数据层但拥有不同指令、工具集合与权限。Runs 用有限线程池并行处理独立用户任务；这不是多 Agent，也不是任务级工作流引擎。
+## 3. 从固定 Workflow 扩展真正子 Agent
 
-如果研究任务需两个子 Agent，父任务只给每个子任务必要的问题、允许工具、来源和预算。子任务返回结构化证据而不是完整聊天上下文，父任务合并时记录来源与缺失项。不要让子任务继承父任务所有权限。
+先抽取 Worker 接口，输入 taskId、question、受信身份引用、工具白名单、独立预算；输出 status、conclusion、evidence IDs、gaps。先用 deterministic Worker 验证契约，再实现 ModelWorker：经授权的独立 run/session 调 AgentRuntime，限制子任务工具，不复制全部用户会话。父任务合并来源并校验证据；限制递归深度、任务数量、全局费用；取消传递至子任务。子 Agent 不能扩大主体权限。当前参考工程没有把固定检索冒充已完成多 Agent。
 
-## 20.3 实现第一个受控并行流程
+## 4. A2A 与 MCP 不是竞争关系
 
-新增 ResearchWorkflow 服务，输入两个已经授权的公开查询。通过独立有界线程池调用两个只读检索任务，分别设置超时，汇总结果后再发给模型。先用 Knowledge.search 验证并行输出与顺序，再替换为真实模型子任务。
+MCP 连接工具与资料，A2A 是不同 Agent 之间任务与消息的协议。同进程子任务用方法/线程池足够，跨独立部署的 Agent 才考虑 A2A。真实集成要记录远端 task ID、本地 run ID、任务产物、认证、版本、取消和超时，不为流行而分布式。
 
-为每个子任务分配独立的 maxRounds、maxTools 和超时；总预算必须由父任务限制。一个子任务超时，返回已完成证据和明确缺失标记。不能盲目再派出子任务。已有 Workflow.compare 的只读并行实现；替换为真正子 Agent 仍是扩展挑战。
+## 5. 运行并对照四种方案
 
-## 20.4 跨系统 A2A
+执行 workshop scripts/lesson.ps1 -Chapter 20，预期两条 EvidenceBatch 按输入顺序，状态 OK；临时把超时改短，用测试替身延迟验证单分支失败降级。选同样 10 个业务问题，对比确定性 RAG、单 Agent、并行 Workflow、自己扩展的多 Agent，记录成功率、引用支持率、时间、模型次数和费用。复杂方案须用实际收益证明。
 
-同进程工作流可以用 Java 方法调用，无需额外协议。A2A 解决独立 Agent 服务之间的任务与消息交换；MCP 解决工具连接。它们不互相替代。跨服务需要验证身份、委派权限、任务关联 ID 与超时。
+## 逐步源码与运行命令
 
-练习记录单 Agent 与并行方案的成功率、耗时和模型费用；若无明显收益就保留简单方案。真正跨服务 A2A 再依官方 SDK 实现，先验证协议与权限而不是先写复杂拓扑。
+### 关键代码
 
-## 可运行并行工作流
-
-Workflow.compare 接收两个查询，在有界线程池并行调用只读 Knowledge.search，每个分支使用可信 Identity。invokeAll 等待最多 15 秒，按输入顺序返回 EvidenceBatch，失败分支明确标记。POST /api/workflow/compare，实际是并行工作流，不冒充多 Agent。
-
-## 源码精读
+实际源码节选，请结合本章完整文件读，不是可单独运行的伪代码。
 
 ```java
     record EvidenceBatch(String query,String status,List<Knowledge.Hit> evidence){}
@@ -62,22 +56,27 @@ Workflow.compare 接收两个查询，在有界线程池并行调用只读 Knowl
 
 ```
 
-## 实践操作
+先追踪数据和控制权，再对照源码自行修改。
 
-```text
-# 在服务启动后，另开终端进入 enterprise/workshop
+### 启动和验证
+
+先阅读本章实践条件，再使用命令。真实服务需单独配置。
+
+```bash
+cd enterprise/workshop
+mvn clean test
+mvn spring-boot:run
+# 另开 PowerShell 进入 enterprise/workshop
 powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 20
-
-分别运行 chat、research、health 三种模式，记录实际工具调用和输出差异。
 ```
 
-**验收：** 能说明为什么 routing 不等于多 Agent；独立并行子任务与 A2A 是后续实作任务，不冒充已集成。
+离线只证明确定性工程行为，真实模型、外部服务与部署必须单独实测。
 
-## 官方参考与阅读重点
+## 官方依据与阅读重点
 
-- [Anthropic Building Effective Agents](https://www.anthropic.com/research/building-effective-agents) — 工作流与智能体模式
-- [A2A 官方协议](https://a2a-protocol.org/) — 跨服务任务协作
-- [Anthropic 上下文工程](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) — 高信号上下文、按需加载、压缩
+- [Anthropic Building Effective Agents](https://www.anthropic.com/research/building-effective-agents) — 五种编排模式
+- [A2A 规范](https://a2a-protocol.org/) — 跨智能体协作
+- [Context Engineering](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) — 上下文隔离
 
 ---
-[返回目录](../README.md) · [上一章](19-durable-harness.md) · [下一章](21-evals-observability.md)
+[← 上一章](19-durable-harness.md) · [返回目录](../README.md) · [下一章 →](21-evals-observability.md)

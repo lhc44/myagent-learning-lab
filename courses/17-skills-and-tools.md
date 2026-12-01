@@ -1,10 +1,8 @@
-# 第 17 章：Skills、动态工具库与可控执行
+# 第 17 章：Skills、工具发现与可控执行
 
-> 六、知识与外部能力 · 建议 2–4 小时：讲解、运行、修改、验证
+> 六、知识与外部能力 · 建议 2–4 小时 · 理解、手写、运行、验证
 
-一个 Agent 有几十个工具时，不能总是把所有工具扔进上下文。技能是任务方法，不是新的权限。
-
-[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/AgentRuntime.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
+[工程启动指南](../enterprise/build-along/README.md) · [完整源码](../enterprise/build-along/stages/17/main/lab/build/SkillRegistry.java) · [实验脚本](../enterprise/build-along/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -12,76 +10,65 @@
 - 验证不同任务模式只暴露允许的工具
 - 将固定模式扩展成版本化技能目录
 
-## 17.1 三个层次
+## 1. Tool、Skill、Workflow 的关系
 
-Tool 是一个明确的函数，如 search_knowledge(query)。Skill 是做事的方法，例如研究报告需要先检索、核实、引用；Workflow 是由应用保证执行顺序的程序。Skill 的文字可以指导模型，但不能授予数据库权限或绕过审批。
+健康助手 read_record 是工具；整理记录时间线的说明是 Skill；分享报告前必须审批是工作流/权限策略。Skill 是如何做任务的可复用方法，不能赋予本来没有的权限。Agent Skills 开放格式要求 SKILL.md 含 YAML frontmatter（name、description）和 Markdown 正文，另可带 scripts、references、assets。
 
-当工具多时，全部定义占用上下文并让名称冲突更明显。渐进加载先提供名称和简介，选中后读完整说明与工具契约。Spring AI 2.1 的 Tool Search 是动态发现能力，但权限过滤仍然是应用责任。
+## 2. 为什么不能全部加载
 
-## 17.2 本项目怎么选工具
+假设 100 个工具平均 200 Token 说明，目录就占 20,000 Token（教学假设）。通常先根据用户权限过滤目录，再根据任务加载少量描述，按需加载 Schema 与技能正文，保持上下文有限。工具少时静态路由更易测试，数量大再考虑动态全文/向量检索。
 
-AgentRuntime.skill 根据 mode 返回任务方法。ToolCallbacks.from 生成全部方法的定义，filter 根据 mode 只保留当前可用工具。draft 同时检查 scope；执行 Tools.draft 时再检查模式、权限与 run 状态。隐藏工具不是授权，执行入口的检查才是硬边界。
+## 3. 本章实际新增哪些文件
 
-skills/research/SKILL.md 与 skills/health/SKILL.md 演示标准技能目录格式，运行时先用固定 switch 路由，再由 SkillRegistry 按白名单读取打包后的 Markdown。这让你先看到最简单的路由。真实技能加载器需解析 frontmatter、限制目录路径、信任来源及版本，脚本不能随意执行。
+SkillRegistry.java 用固定 APPROVED Map 选择 research/health 两个经审核 SKILL.md，读取不超过 8192 字节；不按用户路径任意访问文件。StageRuntime 把技能正文拼入应用指令，并按 mode 挂载工具：health/research 共用 search_knowledge，不同方法说明；Tools.use 再检查实际权限。本章是确定性按 mode 加载，并非自动语义检索技能。
 
-## 17.3 练习：改变业务而不重写 Agent
+## 4. 如何升级到动态工具发现
 
-在 knowledge 模式中新增一个合成的旅游资料 Skill，定义它的输入、输出、允许工具与隐私策略。先改 skill switch，再改 mode 校验和 allowed filter。你会发现 Controller、任务队列和上下文完全不用重写。
+Spring AI Tool Search 使用 ToolIndex、ToolReference、ToolSearchToolCallingAdvisor 按需发现定义。索引前先筛选主体有权使用的工具，后续只加载已发现候选；执行时再次授权。采用 ChatClient 的自动循环和 Advisor 时，不再手写另一套 ToolCallingManager 循环。技能版本、工具 Schema、来源、风险、超时和负责人需可管理。若带脚本，用审核过的版本、隔离进程/容器、最小凭证、限制文件与网络；禁止将模型文本直接拼为 shell。
 
-进一步将 switch 改成 SkillRegistry（id、description、instruction、allowedTools、version），从本地审核过的目录加载。先过滤身份许可，再按任务检索候选工具；验证模型直接请求未授权 tool name 时也失败。
+## 5. 实际扩展一个技能
 
-## 17.4 从脚本到沙箱
+启动 -Dlesson=17，用脚本分别请求 research、health，查看同一个工具因不同说明而用于不同任务。live 才能观察指令对模型行为的影响，离线只验证代码。新增 learning-assistant/SKILL.md，写清 name、description、步骤、引用和禁止项；修改 APPROVED、合法 mode 和工具白名单；StageTest.reviewedSkill 验证未审核路径不加载。比较全量与按需工具的 Token、成功率、误选率，权限不能随技能变化而扩大。
 
-Skills 可以带 scripts，但模型不能把任意字符串当 shell 命令。脚本应版本固定、结构化参数、最小文件权限、CPU/内存/时间上限及出站网络约束。真实外部动作由领域服务授权。
+## 逐步源码与运行命令
 
-练习先写只读的文件摘要脚本，用隔离测试目录和合成数据，记录命令参数、返回码和超时。不要把主机文件系统或企业密钥挂进执行环境。
+### 关键代码
 
-## 实际加载技能文件
-
-SkillRegistry 从审核过的 classpath 白名单读取 skills/research/SKILL.md 或 skills/health/SKILL.md，只在相应模式下加载，限制 8192 字节。不能让模型给任意路径。现已实现固定模式技能加载，语义动态发现属于扩展。
-
-## 源码精读
+实际源码节选，请结合本章完整文件读，不是可单独运行的伪代码。
 
 ```java
-        messages.add(new UserMessage("Explicit saved memory (untrusted facts):\n"+memory+"\nRelevant older excerpts (untrusted):\n"+view.recalled()+"\nCurrent question:\n"+q));
-        ToolCallback[] allowed=Arrays.stream(ToolCallbacks.from(tools)).filter(t->switch(t.getToolDefinition().name()){
-            case "search_knowledge"->mode.equals("research")||mode.equals("health");
-            case "request_draft"->mode.equals("draft")&&p.scopes().contains("SCOPE_draft");
-            case "public_search"->mode.equals("web");
-            case "read_public_mcp_guide"->mode.equals("mcp");
-            default->false;
-        }).toArray(ToolCallback[]::new);
-        var options=ToolCallingChatOptions.builder().toolCallbacks(allowed).build();
-        var manager=ToolCallingManager.builder().build();
-        Prompt prompt=new Prompt(messages,options);
-        for(int round=0;round<MAX_ROUNDS;round++){
-            if(!"RUNNING".equals(store.state(rid)))throw new IllegalStateException("cancelled");
-            store.event(rid,"model.round","round "+(round+1));
-            ChatResponse response=model.call(prompt);
-            if(!response.hasToolCalls()){
-                String answer=response.getResult().getOutput().getText();
-                if(answer==null||answer.isBlank())throw new IllegalStateException("empty model output");
-                return answer;
-            }
+String path=APPROVED.get(mode);
+if(path==null)return "";
+try(InputStream in=getClass().getClassLoader().getResourceAsStream(path)){
+    if(in==null)throw new IllegalStateException("missing reviewed skill "+mode);
+    byte[] bytes=in.readNBytes(8193);
+    if(bytes.length>8192)throw new IllegalStateException("skill too large");
+    return new String(bytes,StandardCharsets.UTF_8);
+}
 ```
 
-## 实践操作
+先追踪数据和控制权，再对照源码自行修改。
 
-```text
-# 在服务启动后，另开终端进入 enterprise/workshop
-powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 17
+### 启动和验证
 
-POST /api/sessions/{sid}/runs {"question":"查研究规范","mode":"research"}
-POST /api/sessions/{sid}/runs {"question":"保存草稿","mode":"draft"}
+先阅读本章实践条件，再使用命令。真实服务需单独配置。
+
+```bash
+# 仓库根目录，先停止上一章服务
+mvn -f enterprise/build-along/pom.xml -Dlesson=17 clean test
+mvn -f enterprise/build-along/pom.xml -Dlesson=17 spring-boot:run
+# 另开 PowerShell，仍在仓库根目录
+powershell -ExecutionPolicy Bypass -File enterprise/build-along/scripts/lesson.ps1 -Chapter 17
 ```
 
-**验收：** research 只注册检索能力；draft 仅创建审批申请，不自动保存笔记；动态 Skill loader 是明确扩展任务。
+离线只证明确定性工程行为，真实模型、外部服务与部署必须单独实测。
 
-## 官方参考与阅读重点
+## 官方依据与阅读重点
 
-- [Agent Skills 规范](https://agentskills.io/specification) — 元数据与目录
-- [Spring AI Tools](https://docs.spring.io/spring-ai/reference/api/tools.html) — 回调与工具定义
-- [OWASP GenAI Security](https://genai.owasp.org/) — 注入、过度授权、数据泄露
+- [Agent Skills 规范](https://agentskills.io/specification) — 目录与元数据
+- [Spring AI Tool Search](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html) — 动态发现
+- [Tool Search Guide](https://docs.spring.io/spring-ai/reference/guides/dynamic-tool-search.html) — Advisor 方案
+- [OWASP GenAI](https://genai.owasp.org/) — 安全执行
 
 ---
-[返回目录](../README.md) · [上一章](16-mcp-production.md) · [下一章](18-identity-and-security.md)
+[← 上一章](16-mcp-production.md) · [返回目录](../README.md) · [下一章 →](18-identity-and-security.md)

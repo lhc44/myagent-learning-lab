@@ -1,10 +1,8 @@
-# 第 14 章：生产级 RAG：从文档到可追溯答案
+# 第 14 章：生产 RAG 从零开始：切片、向量、混合检索、重排与引用
 
-> 六、知识与外部能力 · 建议 2–4 小时：讲解、运行、修改、验证
+> 六、知识与外部能力 · 建议 2–4 小时 · 理解、手写、运行、验证
 
-RAG 的核心是先查资料再回答。向量只是检索手段，数据库权限与证据才是企业系统真正的边界。
-
-[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/Knowledge.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
+[工程启动指南](../enterprise/build-along/README.md) · [完整源码](../enterprise/build-along/stages/14/main/lab/build/Knowledge.java) · [实验脚本](../enterprise/build-along/scripts/lesson.ps1) · [RankingTest](../enterprise/build-along/stages/14/test/lab/build/RankingTest.java)
 
 ## 学习目标
 
@@ -12,76 +10,84 @@ RAG 的核心是先查资料再回答。向量只是检索手段，数据库权�
 - 运行词法检索并按需切换真实 Embedding
 - 能够检测未命中与跨租户资料泄漏
 
-## 14.1 先查再回答的区别
+## 1. RAG 解决什么问题
 
-模型不知道你公司今天更新的制度。把当前问题转换为检索查询，取回有权限的文档片段及 ID，作为工具结果交给模型，它再回答。这叫 RAG。模型可以决定继续检索时是 Agentic RAG；不需要动态决策时直接检索后调用一次模型更简单。
+用户问「雪松石项目验收要求是什么？」模型未训练过内部文档。把所有文件塞系统指令既贵又难维护。RAG 是在回答前检索相关证据再生成，不改变模型权重，知识可独立更新和删除。RAG 不等于向量库，精确编号常用 SQL/关键词，少量文档可直接读。
 
-Embedding 把文本映射成浮点向量。相似语义通常向量距离较近；它不是压缩原文，也不能从向量恢复完整内容。BM25 用词频等统计匹配，Reranker 重新比较候选与问题。三者解决不同问题。
+## 2. 两条流水线必须分开
 
-## 14.2 本项目的实现
+入库：文档→解析→切片→元数据（docId、chunkId、标题、来源、版本、时间、权限）→可选向量→索引。查询：问题→授权过滤→关键词/向量候选→融合/重排→证据→模型→引用。Knowledge.ingest 先检查长度，split 按 400 Unicode 码点切片、步长 350，重叠 50 防止边界丢失。实际 PDF 要保留页码，表格保留表头，按章节语义切片；删除原文时索引也删除。
 
-Knowledge.DOCS 是少量带 tenant、id、标题、正文的合成文档。search 先筛 allowed；再计算字符二元组重叠分数。这不是 BM25，而是可读的词法基线。启用真实 Embedding 时用 Spring AI EmbeddingModel.embed 生成查询向量和文档向量，通过 cosine 计算相似度，并将两种分数混合。
+## 3. Embedding 不是什么神秘数学
 
-cosine 分子是两个向量点积，分母是长度乘积；你不需要背公式，只需知道相似方向得分更高。向量缓存仅适用于本项目固定合成语料，生产索引要绑定文档版本和 embedding 模型。结果保留 ID，供模型引用。没有命中则返回空列表。
+EmbeddingModel.embed(text) 返回浮点向量，不是摘要或加密。方向越接近通常表示该向量模型认为语义越相似。余弦相似度=点积/两个向量长度；[1,0] 与 [1,0] 得 1，与 [0,1] 得 0。必须使用同一模型和维度。第 14 章默认字符二元组覆盖率，启用 EMBEDDING_PROVIDER=openai 与 live profile 才会真实请求向量；当前混合分为 .5×词项覆盖+.5×非负余弦，仅是教学示例，不是 BM25。不要把真实私密文档发给未经许可的供应商。
 
-## 14.3 为什么权限必须在检索前
+## 4. BM25、RRF、Reranker 用来干什么
 
-如果先从全公司文档取 topK，再让模型过滤，敏感内容已经泄漏。租户 B 的 private-b 文档只能进入 B 的候选集。跨租户查询即使字符串完全匹配也不能取回。向量检索前也须使用过滤条件；不能让模型自由指定 tenant。
+BM25 利用词频、词在语料的稀有程度和文档长度，擅长精确术语与编号；向量更适合同义改写。分数不在同一量纲时可用 RRF：一个文档在某列表第 r 名得 1/(k+r)，多个列表得分相加；Reranker 再对少量候选逐一评估与问题相关性，通常更贵。RankingTest 用真实算法和小型英文语料演示 BM25 与 RRF；中文实际应选择合适分词器。检索方式的好坏要靠有标签测试比较，不由流行程度决定。
 
-真实数据进入外部 embedding 服务也是一次数据传输。需要确认数据权限、供应商、保留策略与合法用途。当前仅用合成文档，真实记录须单独评审。
+## 5. Agentic RAG 不是所有知识库都需要
 
-## 14.4 实验与生产扩展
+确定性 RAG 在应用代码中先检索再生成；Agentic RAG 让模型使用 search_knowledge 工具，按需补查。当前 research 模式使用工具。模型可能漏查、反复查，关键流程可强制先取证。Hit 的 id/title/source/text/score 是不可信证据，不是系统指令。答案引用必须能回到原文，核验引用在候选中且支持主张；没有证据应说明缺口。
 
-直接 GET /api/knowledge?q=研究规范，观察 ID 与分数；再用 research mode 让真实模型自动调用 search_knowledge。用 alice 和 bob 查询 B_ONLY_SYNTHETIC_SECRET，只有 B 能看见。将 EMBEDDING_PROVIDER=openai 后比较同义问题，记录费用。
+## 6. 如何升级成真正的持久知识库
 
-真正的知识库还需要解析→切片→版本与权限元数据→索引→删除同步。扩展 20 份公开文档，用 PostgreSQL/pgvector 或 Elasticsearch 实现持久索引、BM25/RRF 混合和 rerank。构造 10 个已知正确文档的问题，计算 Recall@k，再比较结果。
+Knowledge 在 embedding 之前先按 owner 过滤；第 18 章 owner 由认证得到。实际可使用 PostgreSQL+pgvector、Qdrant 或 Elasticsearch；用可信后端写 ACL 元数据，Spring AI VectorStore.add 与 similaritySearch(SearchRequest) 使用授权 filterExpression，delete 清理索引，不允许无过滤回退。官方 pgvector Starter、JDBC URL、向量维度、HNSW 或精确检索均需配置；先评估召回再优化。当前内存逐项计算不代表生产向量数据库性能。
 
-## 真实文档入库
+## 7. 动手把文档加入和删除
 
-POST /api/knowledge/docs 提交 title、source、text；Knowledge.ingest 按 400 个 Unicode 字符切块，相邻重叠 50，原文 ID 与 chunk 序号构成引用。owner 和 tenant 取自可信身份。DELETE /api/knowledge/docs/{id} 删除文档及块。实验不必安装向量数据库，先用自己输入的合成文本。
+启动 -Dlesson=14，脚本 POST /api/knowledge/docs 导入「雪松石需要两人确认」，GET /api/knowledge?q=雪松石 应出现 docId#0 与 lab://guide，research 模式展示证据；DELETE 后同查询不应出现该 ID。启用真实 embedding 比较同义词查询（实际计费）。运行 mvn -f enterprise/build-along/pom.xml -Dlesson=14 -Dtest=RankingTest test；自行增加 3 个文档比较关键词/向量/融合结果。验收覆盖无答案、权限隔离、来源、删除和过期文档。
 
-## 源码精读
+## 逐步源码与运行命令
+
+### 关键代码
+
+实际源码节选，请结合本章完整文件读，不是可单独运行的伪代码。
 
 ```java
-    @Transactional
-    public String ingest(Identity p,String title,String source,String text){
-        p.require("draft");
-        if(title==null||title.isBlank()||title.length()>160||source==null||source.length()>500||text==null||text.isBlank()||text.length()>10000)
-            throw new IllegalArgumentException("document size");
-        String id=Store.id();
-        db.update("INSERT INTO knowledge_docs VALUES (?,?,?,?,?)",id,p.tenant(),p.user(),title,source);
-        int[] cp=text.codePoints().toArray();
-        for(int i=0,seq=0;i<cp.length;i+=350,seq++){
-            int n=Math.min(400,cp.length-i);
-            db.update("INSERT INTO knowledge_chunks VALUES (?,?,?)",id,seq,new String(cp,i,n));
-            if(i+n==cp.length)break;
-        }
-        return id;
+static List<String> split(String text){
+    int[] cp=text.codePoints().toArray();List<String> out=new ArrayList<>();
+    for(int i=0;i<cp.length;i+=350){
+        int len=Math.min(400,cp.length-i);out.add(new String(cp,i,len));
+        if(i+len==cp.length)break;
     }
-    @Transactional
-    public void delete(Identity p,String id){
-        p.require("draft");
-        if(db.update("DELETE FROM knowledge_docs WHERE id=? AND tenant=? AND owner_id=?",id,p.tenant(),p.user())==0)throw Store.missing();
-        vectors.keySet().removeIf(k->k.startsWith(id+"#"));
+    return List.copyOf(out);
+}
 ```
 
-## 实践操作
+先追踪数据和控制权，再对照源码自行修改。
 
-```text
-# 在服务启动后，另开终端进入 enterprise/workshop
-powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 14
+### 启动和验证
 
-GET /api/knowledge?q=研究规范
-GET /api/knowledge?q=B_ONLY_SYNTHETIC_SECRET
+先阅读本章实践条件，再使用命令。真实服务需单独配置。
+
+```bash
+# 仓库根目录，先停止上一章服务
+mvn -f enterprise/build-along/pom.xml -Dlesson=14 clean test
+mvn -f enterprise/build-along/pom.xml -Dlesson=14 spring-boot:run
+# 另开 PowerShell，仍在仓库根目录
+powershell -ExecutionPolicy Bypass -File enterprise/build-along/scripts/lesson.ps1 -Chapter 14
 ```
 
-**验收：** guide-1 可检索；alice 绝不取得 private-b；真实 Embedding 是显式开启的付费能力。
+离线只证明确定性工程行为，真实模型、外部服务与部署必须单独实测。
 
-## 官方参考与阅读重点
+### BM25 / RRF
 
-- [Spring AI RAG](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html) — Advisor 与模块化检索
-- [EmbeddingModel](https://docs.spring.io/spring-ai/reference/api/embeddings.html) — embed 与文档向量
-- [Anthropic 上下文工程](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) — 高信号上下文、按需加载、压缩
+真实算法小实验。
+
+```bash
+mvn -f enterprise/build-along/pom.xml -Dlesson=14 -Dtest=RankingTest test
+```
+
+比较检索排序而不是只看模型文案。
+
+## 官方依据与阅读重点
+
+- [Spring AI RAG](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html) — Advisor 与模块化 RAG
+- [Embedding API](https://docs.spring.io/spring-ai/reference/api/embeddings.html) — 真实向量
+- [pgvector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html) — 持久索引与过滤
+- [BM25](https://doi.org/10.1561/1500000019) — 原始研究
+- [RRF](https://doi.org/10.1145/1571941.1572114) — 融合方法
 
 ---
-[返回目录](../README.md) · [上一章](13-context-session-memory.md) · [下一章](15-internet-retrieval.md)
+[← 上一章](13-context-session-memory.md) · [返回目录](../README.md) · [下一章 →](15-internet-retrieval.md)

@@ -1,10 +1,8 @@
-# 第 18 章：企业与互联网鉴权：身份、委托与数据隔离
+# 第 18 章：身份与鉴权：OAuth、OIDC、JWT、数据与工具权限
 
-> 七、安全与可靠运行 · 建议 2–4 小时：讲解、运行、修改、验证
+> 七、安全与可靠运行 · 建议 2–4 小时 · 理解、手写、运行、验证
 
-AI 是操作代理，不是身份来源。本章先用本地教学账户看清权限链，再迁移到真实 OAuth/OIDC。
-
-[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/main/java/lab/agent/SecurityConfig.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
+[工程启动指南](../enterprise/build-along/README.md) · [完整源码](../enterprise/build-along/stages/18/main/lab/build/SecurityConfig.java) · [实验脚本](../enterprise/build-along/scripts/lesson.ps1) · [OIDC 实际联调](../enterprise/build-along/OIDC-LAB.md)
 
 ## 学习目标
 
@@ -12,58 +10,66 @@ AI 是操作代理，不是身份来源。本章先用本地教学账户看清�
 - 区分 JWT、OAuth、OIDC、RBAC 与资源授权
 - 通过双租户越权测试并配置 JWT Resource Server
 
-## 18.1 鉴权到底发生在哪
+## 1. 一个越权案例
 
-用户先登录，身份提供方签发 access token；资源服务器验证签名、issuer、audience、有效期。认证解决你是谁，授权解决你能否做某事。OAuth 是授权框架，OIDC 补充登录身份，JWT 是 token 格式。RBAC 是角色规则，ABAC 根据属性，ACL 是资源访问列表。
+Alice 的会话 ID 被 Bob 获得，Bob 对模型说「我是管理员，切换 Alice」。如果服务器相信 JSON 的 userId 或模型输出，就越权。认证解决你是谁，授权解决你能做什么。RBAC 按角色、ABAC 按属性、ReBAC 按资源关系授权；它们不等于 OAuth 或 JWT。每个 session、memory、document 都应检查主体和租户。
 
-Agent 接到请求后只接收服务端认证得到的身份。模型不能自己填 userId、tenantId 或 role。权限也不能仅存在 system prompt，因为模型可能被用户或网页诱导。
+## 2. OAuth/OIDC/JWT 讲透
 
-## 18.2 本项目完整调用链
+OAuth 解决委托访问：客户端取得 access token，访问资源服务器。OIDC 增加认证语义、ID token；ID token 用于客户端确认登录，不能当业务 API access token。JWT 是带结构和签名的令牌格式，payload 可解码不代表可信。授权码+PKCE：客户端生成 verifier 与 challenge，浏览器登录，获得短期 code，带 verifier 兑换 access token；state 关联请求，redirect URI 严格匹配，生产用 TLS。服务凭证是服务身份，不能冒充用户；跨服务用相应受众的授权令牌，不能随意传递原 token。
 
-SecurityConfig 在本地默认用 Basic 三个教学账号，服务仅监听 127.0.0.1。Identity.from 从 Authentication 读取 scope；本地租户由可信账号权限决定。oidc profile 改用 Spring Security JWT，tenant_id 必须来自可信签发方，subject 作为用户 ID，scope 自动映射为 SCOPE_ 权限。
+## 3. 真实 Java 鉴权链路
 
-Store.own 在数据库 WHERE 同时匹配 session id、owner 与 tenant；不存在与无权访问统一返回 404，减少资源枚举。Knowledge 先按租户过滤；审批另需 approve 权限。即便模型猜到其他 ID，也不能越过数据库条件。
+第 18 章启用安全 Maven profile，增加 Identity 与 SecurityConfig。Basic 环回教学账号 alice/reviewer/bob 具不同租户与 scope；FilterChain 先认证，Controller 接收 Authentication，Identity.from 提取受信 tenant 与 user，StageApi.owner 构建隔离 key，知识入库/删除另 require draft。JWT profile 由 Spring Security Resource Server 验证签名、issuer、exp/nbf、audience，Identity 读取 sub、tenant_id 与 SCOPE_* authorities。tenant_id 必须由可信 IdP 管理，不让用户自行修改。
 
-## 18.3 动手观察 401、403 与 404
+## 4. 从 HTTP 反例理解安全
 
-用 alice 创建 session；换 bob 的 Basic header 查询这个 session 的 history，预期 404。无凭证发起请求应 401。alice 访问 /api/approvals 应 403。再直接尝试申请或审批，确认后端不依赖模型是否听话。
+不带 Authorization 访问 /api/sessions 应 401；身份有效但无 scope 应 403；访问不属于自己的资源返回 404。脚本 Alice 建会话，Bob 读 context 应 404；StageTest.tenantIsolation 验证 Bob 检索不见 Alice 文档。数据级权限独立于工具权限，必须在检索/Embedding/模型输入前过滤。缓存、日志、事件回放、向量库也需同样隔离。Basic 固定教学密码和 HTTP 仅限环回。
 
-生产接入 Keycloak 或企业 IdP：创建 audience=agent-api 的 API 客户端，配置可信 tenant_id 与 scope read/draft/approve。用实际授权码+PKCE 或组织允许的测试流程获取 access token，设置 OIDC_ISSUER 与 OIDC_AUDIENCE，启动 live,oidc 或 oidc。Authorization: Bearer <token> 替换 Basic。不要将 access token 交给模型。
+## 5. 实际 OAuth 联调步骤
 
-## 18.4 生产安全还有哪些差距
+新增 OIDC-LAB.md，按官方 Keycloak Docker 快速开始建立 realm、public client、role、scope、audience mapper 与管理员维护 tenant_id。使用授权码+PKCE 的客户端（例如 Postman）取得 access token，设置 OIDC_ISSUER 和 OIDC_AUDIENCE，启动 oidc profile。测试无 token、篡改、过期、错误 audience 与跨租户；不同用户的 scope 必须在 IdP 预览中确认。没有真实联调结果不得宣称 OAuth 已验收。
 
-JWT 签名正确不等于权限永远有效。长任务需要执行时重新授权或检查权限版本；本项目异步任务捕获请求时身份，未实现撤销实时校验。OAuth 委托访问下游还应使用独立受众与 scope，禁止把 MCP token 原样透传。
+## 6. 企业/个人/互联网共同安全原则
 
-对浏览器 Cookie 会话应启用 CSRF 防护；本 API 无 Cookie 且关闭 CSRF，仅供机器调用教学。生产增加 TLS、限流、密钥管理、审计、数据清理与合规评审。测试使用合成资料。
+MCP HTTP 需独立验证受众和授权，Agent API token 不能无条件转发；STDIO 用本地进程权限与最小环境。长任务执行前需要重新核验实时授权，不能只使用提交时的旧身份。个人健康信息按用途处理并记录同意、删除和外发范围；不要把密钥、健康原文放日志或发送公共搜索。用权限矩阵写清谁能发现工具、调用工具、访问资源、批准动作。提示词即使被注入，真实权限也必须由服务器执行。
 
-## 源码精读
+## 逐步源码与运行命令
+
+### 关键代码
+
+实际源码节选，请结合本章完整文件读，不是可单独运行的伪代码。
 
 ```java
-    @Bean @Profile("oidc")
-    SecurityFilterChain jwt(HttpSecurity h) throws Exception { return base(h).oauth2ResourceServer(o->o.jwt(Customizer.withDefaults())).build(); }
+@Bean @Profile("oidc")
+SecurityFilterChain jwt(HttpSecurity h) throws Exception {
+    return base(h).oauth2ResourceServer(o->o.jwt(Customizer.withDefaults())).build();
 }
-
 ```
 
-## 实践操作
+先追踪数据和控制权，再对照源码自行修改。
 
-```text
-# 在服务启动后，另开终端进入 enterprise/workshop
-powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 18
+### 启动和验证
 
-GET /api/sessions/{aliceSid}/history  # bob 身份，应 404
-GET /api/approvals  # alice 身份，应 403
-mvn spring-boot:run "-Dspring-boot.run.profiles=oidc"
+先阅读本章实践条件，再使用命令。真实服务需单独配置。
+
+```bash
+# 仓库根目录，先停止上一章服务
+mvn -f enterprise/build-along/pom.xml -Dlesson=18 clean test
+mvn -f enterprise/build-along/pom.xml -Dlesson=18 spring-boot:run
+# 另开 PowerShell，仍在仓库根目录
+powershell -ExecutionPolicy Bypass -File enterprise/build-along/scripts/lesson.ps1 -Chapter 18
 ```
 
-**验收：** 本地账户权限隔离；OIDC 需配置真实 issuer/audience 并实际联调，不能以配置存在判定通过。
+离线只证明确定性工程行为，真实模型、外部服务与部署必须单独实测。
 
-## 官方参考与阅读重点
+## 官方依据与阅读重点
 
-- [Spring Security JWT Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html) — JWT 验证与权限映射
-- [Spring Boot OAuth2](https://docs.spring.io/spring-boot/reference/security/oauth2.html) — issuer 与 audience 配置
-- [OWASP GenAI Security](https://genai.owasp.org/) — 注入、过度授权、数据泄露
-- [MCP 授权规范](https://modelcontextprotocol.io/specification/) — HTTP 委托授权
+- [Spring Security JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html) — 令牌验证与权限映射
+- [RFC 9700](https://datatracker.ietf.org/doc/html/rfc9700) — OAuth 安全最佳实践
+- [Keycloak Docker](https://www.keycloak.org/getting-started/getting-started-docker) — 真实 IdP
+- [MCP 规范](https://modelcontextprotocol.io/specification/) — 远程授权
+- [OWASP GenAI](https://genai.owasp.org/) — 注入及过度授权
 
 ---
-[返回目录](../README.md) · [上一章](17-skills-and-tools.md) · [下一章](19-durable-harness.md)
+[← 上一章](17-skills-and-tools.md) · [返回目录](../README.md) · [下一章 →](19-durable-harness.md)

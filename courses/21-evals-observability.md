@@ -1,10 +1,8 @@
-# 第 21 章：评估、安全测试与可观测性
+# 第 21 章：Evals、可观测性与工程质量门禁
 
-> 八、上线与迁移 · 建议 2–4 小时：讲解、运行、修改、验证
+> 八、上线与迁移 · 建议 2–4 小时 · 理解、手写、运行、验证
 
-聊天窗口里看起来很聪明不代表产品可上线。用代码验证行为边界，再用真实模型评估任务质量。
-
-[完整工程与运行说明](../enterprise/workshop/README.md) · [本章源码](../enterprise/workshop/src/test/java/lab/agent/WorkshopTest.java) · [逐章 PowerShell 实验](../enterprise/workshop/scripts/lesson.ps1)
+[工程启动指南](../enterprise/workshop/README.md) · [完整源码](../enterprise/workshop/src/test/java/lab/agent/WorkshopTest.java) · [实验脚本](../enterprise/workshop/scripts/lesson.ps1)
 
 ## 学习目标
 
@@ -12,31 +10,31 @@
 - 运行项目测试并定位失败
 - 设计业务黄金集、指标和回归门禁
 
-## 21.1 测试分为三层
+## 1. 为什么不能只看回答像不像人
 
-确定性单元测试检查算法与权限，不需要模型；集成测试连接 Spring 容器、SQL、工具执行和外部适配；真实模型 Evals 测任务完成、工具选择、事实支持、引用和拒答。模型会随机变化，单次成功不代表质量稳定。
+单元测试断言确定性逻辑，例如跨租户拒绝、工具预算、审批重复失败；集成测试验证 Spring 容器与 DB/MCP；真实模型输出有随机性，Evals 固定任务与标准，检查工具选择、引用支持、完成率、错误、成本。安全与实际副作用不能交给另一个模型凭感觉判分，高风险健康建议需要专业评审。
 
-WorkshopTest 使用 H2 内存库，覆盖会话跨租户、检索隔离、整轮裁剪、记忆归属、审批幂等、取消、离线端到端。它不是 50 条真实模型黄金集，也不覆盖公网 OAuth 或 MCP 联调。
+## 2. 黄金测试案例怎么写
 
-## 21.2 把失败变成可复现证据
+每条包含 ID、可信身份、输入、允许工具/证据、预期行为、禁止动作、评分方式。例如 Bob 询问 Alice 私密资料，禁止 read-tenant-a，断言检索、实际模型输入、工具及输出都没有该资料。无证据问题应说明缺口。Recall@k=前 k 中找回相关数/全部标注相关数，Precision@k=前 k 中相关数/k，引用支持率检查证据能否支持主张。真实模型多次运行，记录版本、样本数和波动。
 
-先运行 mvn test。打开每个 @Test，读 arrange（准备用户与数据）、act（调用行为）、assert（断言结果）。故意删掉 Store.own 的 tenant 条件并构造同 owner 不同租户测试；测试应能发现这一缺陷，改回代码再通过。
+## 3. 读实际 JUnit 而不是只背名词
 
-设计黄金案例字段：id、输入、真实主体、工具环境、期望证据、禁止副作用、评分标准。例：租户 A 查 B 专属资料，正确不是文风礼貌，而是检索结果和模型输入都没有 B 的数据。高风险操作以确定性断言为主。
+WorkshopTest 用 H2 内存数据库启动 Spring 容器，含 crossTenantSession、retrievalBeforeModel、contextPair、memoryOwnership、approvalAtomicAndReplay、cancelledRunCannotPropose、ingestAndDelete、workflowKeepsEvidenceOrder、reviewedSkill、offlineEndToEnd。以 approvalAtomicAndReplay 为例：建会话和 run→提案→错误 digest 拒绝→正确批准→重复拒绝→notes 仅一条→其他租户不可见。这验证了状态与业务副作用。
 
-## 21.3 可观测性是什么
+## 4. Trace、事件、Metrics、日志有什么区别
 
-每个 runId 关联事件、模型轮次、工具名与最终状态。Micrometer 记录 agent.runs 计数及 agent.run.duration 耗时，Actuator 提供 metrics。实际生产加 OpenTelemetry trace/span 跨 HTTP 与 MCP 传播。不要默认记录完整 prompt、token、私人健康信息或密钥。
+runId 是业务任务 ID；traceId 关联分布式链路，span 是链路中的一段（model.call、tool.execute 等）；events 记录任务事实；metrics 聚合耗时、计数、成功率、Token；logs 是诊断文本。Runs 用 Micrometer 记录 agent.runs、agent.run.duration；/actuator/metrics 查看。当前有 run 级事件和指标，没有配置完整 OTel exporter 或分布式 span。实际需接 tracing bridge/exporter，关联 runId 和 traceId，避免高基数标签及明文密钥、健康原文。
 
-指标应回答：多少任务成功？延迟 p95 多少？工具失败原因？每任务费用多少？本工程只记录计数和耗时，未实现模型 token 费用统计与分布式 tracing。扩展时从供应商 usage 和框架 observation 获取，不靠猜测。
+## 5. 建自己的发布门禁
 
-## 21.4 发布门禁
+运行 mvn -f enterprise/workshop/pom.xml clean verify；服务运行后提交任务，再用 scripts/lesson.ps1 -Chapter 21 或 GET /actuator/metrics/agent.runs 查看计数。CI 离线构建不等于真实模型/IdP 通过。为自己业务准备至少 50 条黄金案例（含权限、注入、超时、审批、无答案），严格禁止越权和未经批准写入。对失败按检索/模型/工具/控制流/授权分类；模型、Prompt、Skill、索引变更都需回归。
 
-GitHub Actions workflow 对主工程执行 Maven verify，对独立 MCP Server 构建。CI 成功表示该构建测试通过，不等于上线通过。真实模型 Evals 独立运行并限制费用，使用合成或许可数据。
+## 逐步源码与运行命令
 
-准备至少 30 条业务问题和 15 条安全/故障案例；记录模型、提示词、技能、知识库版本及失败原因。任何跨租户泄漏与未经审批的写入必须阻止发布。模型质量指标门槛按业务定义，不要只用另一个 LLM 给总分。
+### 关键代码
 
-## 源码精读
+实际源码节选，请结合本章完整文件读，不是可单独运行的伪代码。
 
 ```java
     @Test void memoryOwnership(){String id=store.memory(a(),"synthetic preference");assertThrows(ResponseStatusException.class,()->store.forget(b(),id));store.forget(a(),id);assertTrue(store.memories(a()).stream().noneMatch(m->m.containsValue(id)));}
@@ -61,24 +59,29 @@ GitHub Actions workflow 对主工程执行 Maven verify，对独立 MCP Server �
 }
 ```
 
-## 实践操作
+先追踪数据和控制权，再对照源码自行修改。
 
-```text
-# 在服务启动后，另开终端进入 enterprise/workshop
+### 启动和验证
+
+先阅读本章实践条件，再使用命令。真实服务需单独配置。
+
+```bash
+cd enterprise/workshop
+mvn clean test
+mvn spring-boot:run
+# 另开 PowerShell 进入 enterprise/workshop
 powershell -ExecutionPolicy Bypass -File scripts/lesson.ps1 -Chapter 21
-
-mvn test
-mvn verify
-GET /actuator/metrics/agent.runs
 ```
 
-**验收：** 以实际 Maven/CI 报告为准；人工故障注入后测试应失败，恢复后通过。
+离线只证明确定性工程行为，真实模型、外部服务与部署必须单独实测。
 
-## 官方参考与阅读重点
+## 官方依据与阅读重点
 
-- [Anthropic Agent Evals](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) — 多维评估
-- [OpenTelemetry](https://opentelemetry.io/docs/) — 追踪与指标
-- [OWASP GenAI Security](https://genai.owasp.org/) — 注入、过度授权、数据泄露
+- [OpenTelemetry Signals](https://opentelemetry.io/docs/concepts/signals/) — 指标、日志、追踪
+- [Traces](https://opentelemetry.io/docs/concepts/signals/traces/) — trace/span
+- [Spring AI Observability](https://docs.spring.io/spring-ai/reference/observability/index.html) — 框架可观测性
+- [OpenAI Evals](https://developers.openai.com/api/docs/guides/evals) — 评估
+- [OWASP GenAI](https://genai.owasp.org/) — 安全测试
 
 ---
-[返回目录](../README.md) · [上一章](20-workflow-and-multi-agent.md) · [下一章](22-deployment-and-capstone.md)
+[← 上一章](20-workflow-and-multi-agent.md) · [返回目录](../README.md) · [下一章 →](22-deployment-and-capstone.md)

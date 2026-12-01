@@ -23,57 +23,81 @@
 - **过关标准**：能根据任务确定性选择 Workflow 或 Agent 五大编排模式；能为自己的真实业务编写覆盖五个维度的黄金 Eval 回归测试集，并清晰指出 LangGraph、OpenAI Agents SDK 或 Spring AI 各自封装了哪一层职责。
 
 
+
 ## 生产工程篇（第 11–22 章）
 
-原理篇结束后，从 Java 工程骨架开始，完成一个可迁移的 Agent 产品。建议每章先理解数据流和边界，再实现、测试、写验收记录。安全从第 11 章开始贯穿，不能等到第 18 章才实现。
+从第 11 章三个 Java 类开始。第 11–18 章独立 Maven 检查点，完成后迁移到 19–22 章持久化工程。每章按手写、运行、反例验证的顺序学习。
 
-### 第 11 章：[产品边界与 Java 工程骨架](courses/11-production-architecture.md)
+### [第 11 章：从一次真实模型请求开始](courses/11-production-architecture.md)
 
-建立工程，添加模型配置的环境变量，调用 ChatClient 实现一次真实问答；为不同用户创建独立会话。无凭证时启动失败或关闭模型能力，不静默使用假结果。用测试替身验证接口契约，真实模型测试独立运行。验收：能画出各模块依赖图、解释每层为何存在，并完成一次真实调用。
+- 能够解释一次请求如何从 Controller 到模型再回到客户端
+- 能够配置自己的兼容 API 并区分离线适配与真实模型
+- 能够说明为什么项目需要一个独立的 Runtime
 
-### 第 12 章：[Agent Runtime、流式输出与运行预算](courses/12-runtime-and-streaming.md)
+### [第 12 章：工具调用与 Agent Runtime：从一次问答到多轮执行](courses/12-runtime-and-streaming.md)
 
-实现 RunController 与 RunService；模拟工具超时、流中断、模型重复调用；使用服务端 runId 串联事件，支持取消及重连。验收：最大预算严格生效；取消后禁止启动新操作；同一工具调用不会因 SSE 重连再次执行；正常流和错误流都有终止事件。
+- 手画 tool call 的双轮消息流程
+- 理解 Spring AI 2.x 的手动与自动执行区别
+- 用真实请求观察轮数预算、取消与事件回放
 
-### 第 13 章：[上下文工程：会话、压缩、记忆与召回](courses/13-context-session-memory.md)
+### [第 13 章：上下文工程详解：会话、Token、压缩、记忆与召回](courses/13-context-session-memory.md)
 
-构建 ContextBuilder、SessionRepository、MemoryService；使用小预算模拟 50 轮对话；测试摘要错误、权限变化、删除记忆、历史召回和工具消息配对。健康数据不默认进入长期记忆；用户可查看、纠正和撤回。验收：预算不超限、无孤儿工具消息、不同用户不能互相召回、重启后能继续会话。
+- 区分数据库历史、当前模型上下文、长期记忆和任务状态
+- 实现完整问答轮次的裁剪并验证删除
+- 了解生产级压缩与 Spring AI Session API 的升级路径
 
-### 第 14 章：[生产级 RAG：从文档到可追溯答案](courses/14-rag-and-knowledge.md)
+### [第 14 章：生产 RAG 从零开始：切片、向量、混合检索、重排与引用](courses/14-rag-and-knowledge.md)
 
-实现 IngestionService、Retriever、EvidenceAssembler，准备 20 份带版本与权限的公开/合成文档；记录检索候选、最终引用和更新时间。测 Recall@k（相关文档找回比例）、引用支持率、无答案拒答及权限泄漏。对比关键词、向量、混合方案，用实际测试选择而非盲目堆技术。
+- 理解检索、Embedding、重排、生成的各自职责
+- 运行词法检索并按需切换真实 Embedding
+- 能够检测未命中与跨租户资料泄漏
 
-### 第 15 章：[互联网检索、网页与第三方数据](courses/15-internet-retrieval.md)
+### [第 15 章：联网 Agent：公开搜索、网页证据与第三方 API](courses/15-internet-retrieval.md)
 
-实现 SearchProvider 与 SafeFetcher 接口，先使用本地测试网页和合成搜索结果，再接正规搜索 API。加入带恶意指令的网页、过期报道、重定向到私网的测试。验收：引用可打开；未知信息明确标记；未授权网络目标被拒；网页不能触发发送隐私或执行命令。
+- 分清搜索、抓取、浏览器的职责
+- 真实调用固定公网搜索 API
+- 设计不会把私有记录自动发送给互联网的边界
 
-### 第 16 章：[MCP Server 与 Client：从工具到生态接入](courses/16-mcp-production.md)
+### [第 16 章：MCP 完整链路：Server、Client、STDIO、HTTP 与授权](courses/16-mcp-production.md)
 
-建立独立 MCP 模块，暴露 search_knowledge、read_record（只读），以及一项需审批的 request_action。至少注册一个 Resource 与 Prompt。用 Inspector 验证两种传输、工具错误、资源读取、提示词获取；实际连接 CodeBuddy 或自研 Client。验收：未授权调用拒绝、服务重启可重新发现、协议兼容矩阵记录在案。
+- 理解 MCP 与模型 Function Calling 的双链路
+- 启动独立 MCP Server 并比较 STDIO/HTTP
+- 使用 Inspector 验证工具、资源、提示模板
 
-### 第 17 章：[Skills、动态工具库与可控执行](courses/17-skills-and-tools.md)
+### [第 17 章：Skills、工具发现与可控执行](courses/17-skills-and-tools.md)
 
-编写健康记录摘要、公开资料研究、运维故障排查三个 Skill；共享工具目录而非重复运行时。模拟 100 个工具，比较全量和按需加载的 token 与成功率。验收：未授权技能和工具不可发现也不可直接调用；旧技能版本可回滚；脚本超时可终止。
+- 理解 Skill、Tool、Workflow 的区别
+- 验证不同任务模式只暴露允许的工具
+- 将固定模式扩展成版本化技能目录
 
-### 第 18 章：[企业与互联网鉴权：身份、委托与数据隔离](courses/18-identity-and-security.md)
+### [第 18 章：身份与鉴权：OAuth、OIDC、JWT、数据与工具权限](courses/18-identity-and-security.md)
 
-Spring Security Resource Server 对接 Keycloak 或现有 IdP，配置 issuer 与 audience。建立双用户、双租户测试；攻击测试包括伪造 tenantId、直接调用隐藏工具、跨会话访问、过期令牌、权限撤销、RAG 越权。验收：任何模型输出都不能改变真实主体；工具执行和数据访问均独立授权。
+- 从真实认证上下文构建可信 Identity
+- 区分 JWT、OAuth、OIDC、RBAC 与资源授权
+- 通过双租户越权测试并配置 JWT Resource Server
 
-### 第 19 章：[持久化 Harness：长任务、审批与恢复](courses/19-durable-harness.md)
+### [第 19 章：持久化 Harness：后台任务、审批、幂等与恢复](courses/19-durable-harness.md)
 
-实现持久化 RunRepository、ApprovalRepository、Worker；用模拟外部服务执行通知草稿或测试环境操作。杀掉进程后恢复，重复投递，重复批准，审批过期，执行结果未知，权限撤销。验收：无未经批准的副作用；可恢复任务不会丢失；重复执行不会造成重复业务效果。
+- 理解任务、审批与实际副作用的状态差异
+- 实际运行审批、改参数、重复提交和跨租户测试
+- 理解为什么外部业务写入还需要 Outbox 与对账
 
-### 第 20 章：[工作流、子智能体与 A2A](courses/20-workflow-and-multi-agent.md)
+### [第 20 章：工作流、子智能体与 A2A：如何选编排方式](courses/20-workflow-and-multi-agent.md)
 
-实现公开资料搜索、证据核查、报告生成三个角色；比较单 Agent + Skills 与多 Agent 两种策略，统计成功率、成本、延迟。模拟子任务失败，验证父任务降级。验收：结果有来源；预算可分配；跨用户信息不泄漏；复杂度增加有数据支持。
+- 能够判断固定流程、单 Agent 或多 Agent 哪个适用
+- 学会把任务状态、工具与模型上下文隔离
+- 设计带预算的子任务及结果合并
 
-### 第 21 章：[评估、安全测试与可观测性](courses/21-evals-observability.md)
+### [第 21 章：Evals、可观测性与工程质量门禁](courses/21-evals-observability.md)
 
-准备至少 50 条黄金案例，包括 15 条安全和故障案例；CI 运行离线确定性测试，真实模型评估按独立预算执行。设置项目自定义门槛，例如越权或未批准写入必须为 0，其他指标由业务确定。失败自动阻止发布；输出回归报告和典型失败原因。
+- 能够区分确定性测试与模型质量评估
+- 运行项目测试并定位失败
+- 设计业务黄金集、指标和回归门禁
 
-### 第 22 章：[部署、发布与业务迁移毕业项目](courses/22-deployment-and-capstone.md)
+### [第 22 章：部署、灰度、生产验收与业务迁移](courses/22-deployment-and-capstone.md)
 
-交付可运行 JAR/镜像、架构图、API 说明、数据库迁移、合成测试数据、部署/回滚手册、评估报告、安全威胁模型和权限矩阵。演示真实模型、真实授权工具、RAG 引用、跨会话记忆、长任务恢复、审批与取消、越权拒绝、监控与回滚。只有真实环境联调和业务合规评审通过才可称可上线；课程样例不是认证产品。
+- 打包并在容器中运行应用
+- 理解生产环境与本地教学环境差异
+- 能够替换业务领域而保留 Agent 基础架构
 
-
-毕业依据：[验收矩阵](enterprise/ACCEPTANCE.md)，不是完成阅读或勾选章节。
+[上线验收矩阵](enterprise/ACCEPTANCE.md)。真实外部环境必须实测。

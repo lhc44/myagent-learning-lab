@@ -29,7 +29,7 @@
 
 ## 生产工程篇：第 11–22 章（Java 主线）
 
-**先运行同一个工程，再逐章读、改、测：** [Java Agent Workshop（Maven 完整源码与运行命令）](enterprise/workshop/README.md)。默认离线适配不消耗额度，live profile 连接真实模型；工程覆盖核心闭环，未实现的生产模块在各章标为扩展任务。
+**逐章构建，不先看最终成品：** [第 11–18 章独立 Maven 源码检查点](enterprise/build-along/README.md) → [第 19–22 章持久化 Workshop](enterprise/workshop/README.md)。每章实际代码、启动命令、测试、源码讲解和反例，支持真实模型。另有真实 Spring AI Session 压缩、SSE、BM25/RRF 实验。
 
 前十章是原理与实验，不等于已经完成生产系统。后续以可迁移的模块为主，健康助手、互联网研究、企业运维为可选毕业场景。每章讲解真实请求、实现机制、源码入口、运行步骤、验收和官方文档；区分已经编写的功能、待联调功能及学习扩展。旧课程与进度保留。
 
