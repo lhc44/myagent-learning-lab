@@ -61,8 +61,8 @@ AI_BASE_URL 是 Spring AI 2.1 OpenAI 客户端配置的服务根地址，默认�
 | 16 | mcp-server/ | 独立 MCP Server，Inspector 验证三要素 |
 | 17 | AgentRuntime、skills/ | 工具按模式发现，执行时再检查 |
 | 18 | Identity、SecurityConfig、Store | Basic 教学、OIDC/JWT 配置、跨租户拒绝 |
-| 19 | Runs、Store | 审批原子写入、重复消费拒绝、重启标记 INTERRUPTED |
-| 20 | AgentRuntime.skill | 单智能体与只读并行工作流，扩展真实子 Agent |
+| 19 | Runs、Store | 持久化待审批、撤销、重复拒绝、重启保留待审批 |
+| 20 | AgentRuntime.skill | 只读并行工作流与两个独立子 run（live 可真实模型执行） |
 | 21 | WorkshopTest、Actuator、CI | 离线断言、指标、构建门禁 |
 | 22 | Dockerfile、验收矩阵 | 构建 JAR、容器化、生产差距核查 |
 
@@ -79,8 +79,8 @@ mvn spring-boot:run "-Dspring-boot.run.profiles=mcp"
 
 ## 范围与边界
 
-已提供具体实现：真实 Spring AI ChatModel 工具循环、默认离线适配、H2 会话与任务、完整问答对裁剪、旧轮次抽取式召回、显式记忆、上下文视图、文档入库/切片/删除、租户与文档所有者过滤、可选真实 Embedding、固定公网 API、受审核 Skill 加载、本地 MCP Client 适配、只读并行工作流、工具模式白名单、Basic 与 JWT 配置、审批与同库事务、事件回放 SSE、指标、测试、容器文件、独立 MCP 样例。
+已提供具体实现：真实 Spring AI ChatModel 工具循环、默认离线适配、H2 会话与任务、完整问答对裁剪、旧轮次抽取式召回、显式记忆、上下文视图、文档入库/切片/删除、租户与文档所有者过滤、可选真实 Embedding、固定公网 API、受审核 Skill 加载、本地 MCP Client 适配、只读并行工作流、工具模式白名单、Basic 与 JWT 配置、审批检查点、取消撤销与同库事务、事件回放 SSE、指标、测试、容器文件、独立 MCP 样例。
 
-尚需学习者实现或验证：模型 token 级流式输出、精确 tokenizer/生成式摘要与历史语义召回、PDF/网页导入和 BM25/持久向量库/重排、通用安全浏览器、MCP 协议实际联调、动态技能发现、真实 IdP token 获取及撤销、跨进程工作流恢复与 Outbox、真实多智能体与 A2A、生产压测、合规与安全评审。单实例本地实现不保证分布式安全。审批仅覆盖本地无害笔记；不执行真实运维或医疗动作。取消不能撤回已经开始的操作。SSE 是有限批次事件回放，不是实时 token 流。记忆删除不会删除原始问答历史，实际产品须设计完整数据清理。
+尚需学习者实现或验证：模型 token 级流式输出、精确 tokenizer/生成式摘要与历史语义召回、PDF/网页导入和 BM25/持久向量库/重排、通用安全浏览器、MCP 协议实际联调、动态技能发现、真实 IdP token 获取及撤销、跨进程工作流恢复与 Outbox、父级持久化汇总、递归委派与 A2A、生产压测、合规与安全评审。单实例本地实现不保证分布式安全。审批仅覆盖本地无害笔记；不执行真实运维或医疗动作。取消不能撤回已经开始的操作。SSE 是有限批次事件回放，不是实时 token 流。记忆删除不会删除原始问答历史，实际产品须设计完整数据清理。
 
 构建状态以 GitHub Actions 实际结果为准；外部模型、OAuth 和 MCP 必须实际联调后方可宣称通过。

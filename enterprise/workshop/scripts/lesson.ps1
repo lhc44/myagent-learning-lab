@@ -49,6 +49,7 @@ switch($Chapter){
   19 {
     $run=Run $s ('合成笔记 '+[Guid]::NewGuid()) draft
     $run | ConvertTo-Json -Depth 10
+    if($run.result.state -ne 'WAITING_APPROVAL'){throw 'Expected WAITING_APPROVAL; use offline mode for a deterministic proposal.'}
     $pending=@(Req Get '/api/approvals' reviewer)
     $matches=@($pending | Where-Object {$_.draft -eq $run.result.question})
     if($matches.Count -ne 1){throw 'Use offline mode for this deterministic test, or review the live proposal manually.'}
@@ -56,8 +57,23 @@ switch($Chapter){
     ExpectStatus Post "/api/approvals/$id/apply" reviewer 409 @{digest='wrong'}
     Req Post "/api/approvals/$id/apply" reviewer @{digest=$p.digest}
     ExpectStatus Post "/api/approvals/$id/apply" reviewer 409 @{digest=$p.digest}
+    $done=Req Get "/api/runs/$($run.id)"
+    if($done.state -ne 'SUCCEEDED'){throw 'Expected approval to finish the run'}
     Req Get '/api/notes' | ConvertTo-Json -Depth 10
   }
-  20 { Req Post '/api/workflow/compare' alice @{queries=@('研究规范','运维变更')} | ConvertTo-Json -Depth 10 }
+  20 {
+    Req Post '/api/workflow/compare' alice @{queries=@('研究规范','运维变更')} | ConvertTo-Json -Depth 10
+    $children=@(Req Post '/api/workflow/delegate' alice @{questions=@('研究规范','运维变更')})
+    foreach($child in $children){
+      for($i=0;$i -lt 240;$i++){
+        $state=Req Get "/api/runs/$($child.runId)"
+        if($state.state -notin @('QUEUED','RUNNING')){break}
+        Start-Sleep -Milliseconds 500
+      }
+      $state | ConvertTo-Json -Depth 10
+      if($state.state -ne 'SUCCEEDED'){throw 'Child failed or timed out'}
+      ExpectStatus Get "/api/runs/$($child.runId)" bob 404
+    }
+  }
   21 { Req Get '/actuator/metrics' | ConvertTo-Json -Depth 10 }
 }

@@ -12,6 +12,7 @@ class WorkshopTest {
     @Autowired Runs runs;
     @Autowired Workflow workflow;
     @Autowired SkillRegistry skills;
+    @Autowired Delegation delegation;
     static Identity a(){return new Identity("alice","a",Set.of("SCOPE_read","SCOPE_draft"));}
     static Identity b(){return new Identity("bob","b",Set.of("SCOPE_read","SCOPE_draft"));}
     static Identity reviewer(){return new Identity("reviewer","a",Set.of("SCOPE_read","SCOPE_approve"));}
@@ -54,6 +55,17 @@ class WorkshopTest {
         assertFalse(knowledge.search(a(),"雪松石").stream().anyMatch(h->h.id().startsWith(id+"#")));
     }
     @Test void workflowKeepsEvidenceOrder(){var result=workflow.compare(a(),List.of("研究规范","运维变更"));assertEquals(2,result.size());assertEquals("研究规范",result.getFirst().query());assertTrue(result.stream().allMatch(b->b.status().equals("OK")));}
+    @Test void delegatedAgentsHaveSeparateSessions() throws Exception {
+        var children=delegation.submit(a(),List.of("研究规范","运维变更"));
+        assertNotEquals(children.getFirst().sessionId(),children.getLast().sessionId());
+        for(var child:children){
+            assertThrows(ResponseStatusException.class,()->store.run(b(),child.runId()));
+            for(int i=0;i<100&&!Set.of("SUCCEEDED","FAILED").contains(store.state(child.runId()));i++)Thread.sleep(50);
+            assertEquals("SUCCEEDED",store.state(child.runId()));
+            assertEquals(1,store.history(a(),child.sessionId()).size());
+            assertTrue(store.events(a(),child.runId(),0).stream().anyMatch(e->e.containsValue("model.offline")));
+        }
+    }
     @Test void reviewedSkillOnly(){assertTrue(skills.instructions("research").contains("Research"));assertEquals("",skills.instructions("../research"));}
     @Test void offlineEndToEnd() throws Exception {String sid=store.session(a());String rid=runs.submit(a(),sid,"研究规范","research",null);for(int i=0;i<100&&!Set.of("SUCCEEDED","FAILED").contains(store.state(rid));i++)Thread.sleep(50);assertEquals("SUCCEEDED",store.state(rid));assertFalse(store.history(a(),sid).isEmpty());assertTrue(store.events(a(),rid,0).stream().anyMatch(e->e.containsValue("model.offline")));}
 }

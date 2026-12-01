@@ -846,13 +846,13 @@ window.TEXTBOOK_ENTERPRISE = [
       {
         "title": "3. 异步状态如何变化",
         "paragraphs": [
-          "Runs.submit 校验并插入 QUEUED，有界线程池领取；Store.start 使用 UPDATE WHERE state=QUEUED 原子进入 RUNNING；Runtime 执行模型和工具；finish 事务更新 SUCCEEDED、turn 和事件；异常 FAILED，取消 CANCELLED。GET /events?after=seq 拉增量，/stream 有限 SSE 事件回放，不是文本 token 流。断线后按 seq 继续，不重复提交任务；取消不能撤回已开始的外部操作。"
+          "Runs.submit 校验并插入 QUEUED，有界线程池领取；Store.start 使用 UPDATE WHERE state=QUEUED 原子进入 RUNNING；Runtime 执行模型和工具；finish 事务保存回答和事件：无提案则 SUCCEEDED，有提案则 WAITING_APPROVAL；异常 FAILED，取消 CANCELLED。GET /events?after=seq 拉增量，/stream 有限 SSE 事件回放，不是文本 token 流。断线后按 seq 继续，不重复提交任务；取消不能撤回已开始的外部操作。"
         ]
       },
       {
         "title": "4. 真的写操作怎样审批",
         "paragraphs": [
-          "request_draft 不直接写 notes；Store.propose 校验 draft scope 和 RUNNING，行锁保护创建，计算包含操作版本、租户、owner、正文的 SHA-256 digest，相同 run+digest 复用。Digest 绑定内容而非授权证明。reviewer 必须具 approve scope、同租户、不是本人；提交 id+digest，Store.approve 检查 PENDING、有效期、摘要，行锁后同一事务插入 notes 并置 APPLIED。再次提交 409。当前实验只保证同库无害写入，尚未处理已有 PENDING 的取消与实时权限撤销；生产必须补齐。"
+          "request_draft 不直接写 notes；Store.propose 校验 draft scope 和 RUNNING，行锁保护创建，计算包含操作版本、租户、owner、正文的 SHA-256 digest，相同 run+digest 复用。Digest 绑定内容而非授权证明。reviewer 必须具 approve scope、同租户、不是本人；提交 id+digest，Store.approve 检查 PENDING、有效期、摘要，行锁后同一事务插入 notes 并置 APPLIED。再次提交 409。只允许 WAITING_APPROVAL 时批准；批准事务同时置 run 为 SUCCEEDED。取消/失败会撤销 PENDING，启动恢复保留 WAITING_APPROVAL 并中断未检查点的 RUNNING。统一先锁 run 再锁 approval，避免批准和取消交叉。当前只保证同库无害写入，实时权限撤销与外部副作用仍需扩展。"
         ]
       },
       {
@@ -864,7 +864,7 @@ window.TEXTBOOK_ENTERPRISE = [
       {
         "title": "6. 亲手迁移、验证、扩展",
         "paragraphs": [
-          "进入 enterprise/workshop，先 mvn clean test、mvn spring-boot:run；跑旧第 11、13 章脚本确认接口映射，再跑 scripts/lesson.ps1 -Chapter 19。错误摘要 409、正确审批 notes 出现、重复 409。重启后会话与记录仍可读；模拟旧 RUNNING，确认启动标 INTERRUPTED。不要把示例换为真实付款或删除。课后先扩展 WAITING_APPROVAL、参数 canonical JSON、权限撤销检查，再做 Outbox、稳定幂等键和 UNKNOWN 对账测试；实际可靠恢复与外部副作用需测试环境联调。"
+          "进入 enterprise/workshop，先 mvn clean test、mvn spring-boot:run；跑旧第 11、13 章脚本确认接口映射，再跑 scripts/lesson.ps1 -Chapter 19。错误摘要 409、正确审批 notes 出现、重复 409。重启后会话与记录仍可读；模拟旧 RUNNING，确认启动标 INTERRUPTED。不要把示例换为真实付款或删除。测试 cancelledApprovalCannotWrite 和 approvalSurvivesRecoveryWithoutReplay；课后扩展参数 canonical JSON、权限撤销检查，再做 Outbox、稳定幂等键和 UNKNOWN 对账测试；实际可靠恢复与外部副作用需测试环境联调。"
         ]
       }
     ],
@@ -876,7 +876,7 @@ window.TEXTBOOK_ENTERPRISE = [
           "tab": "关键代码",
           "summary": "实际源码节选，请结合本章完整文件读，不是可单独运行的伪代码。",
           "codeTitle": "enterprise/workshop/src/main/java/lab/agent/Store.java",
-          "code": "    @Transactional\n    public void approve(Identity p,String id,String hash){\n        p.require(\"approve\");\n        var rows=db.query(\"SELECT owner_id,tenant,draft,digest,expires_at,state FROM approvals WHERE id=? AND tenant=? FOR UPDATE\",\n            (r,i)->new String[]{r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),r.getString(6)},id,p.tenant());\n        if(rows.isEmpty())throw missing();String[] a=rows.getFirst();\n        if(a[0].equals(p.user())||!\"PENDING\".equals(a[5])||!a[3].equals(hash)||Long.parseLong(a[4])<=Instant.now().toEpochMilli())\n            throw new ResponseStatusException(HttpStatus.CONFLICT,\"invalid or consumed approval\");\n        // Local database action: approval consumption + effect in one transaction.\n        db.update(\"INSERT INTO notes VALUES (?,?,?,?)\",id,a[0],a[1],a[2]);\n        db.update(\"UPDATE approvals SET state='APPLIED',reviewer=? WHERE id=?\",p.user(),id);\n    }\n    List<Map<String,Object>> notes(Identity p){p.require(\"read\");return db.queryForList(\"SELECT id,body FROM notes WHERE owner_id=? AND tenant=?\",p.user(),p.tenant());}\n}\n",
+          "code": "    @Transactional\n    public void approve(Identity p,String id,String hash){\n        p.require(\"approve\");\n        var ids=db.queryForList(\"SELECT run_id FROM approvals WHERE id=? AND tenant=?\",String.class,id,p.tenant());\n        if(ids.isEmpty())throw missing();\n        String rid=ids.getFirst();\n        // Global lock order: run first, approval second (also used by cancellation).\n        String current=db.queryForObject(\"SELECT state FROM runs WHERE id=? FOR UPDATE\",String.class,rid);\n        if(!\"WAITING_APPROVAL\".equals(current))throw new ResponseStatusException(HttpStatus.CONFLICT,\"run not waiting\");\n        var rows=db.query(\"SELECT owner_id,tenant,draft,digest,expires_at,state FROM approvals WHERE id=? AND tenant=? FOR UPDATE\",\n            (r,i)->new String[]{r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),r.getString(6)},id,p.tenant());\n        if(rows.isEmpty())throw missing();String[] a=rows.getFirst();\n        if(a[0].equals(p.user())||!\"PENDING\".equals(a[5])||!a[3].equals(hash)||Long.parseLong(a[4])<=Instant.now().toEpochMilli())\n            throw new ResponseStatusException(HttpStatus.CONFLICT,\"invalid or consumed approval\");\n        // Local database action: approval consumption + effect in one transaction.\n        db.update(\"INSERT INTO notes VALUES (?,?,?,?)\",id,a[0],a[1],a[2]);\n        db.update(\"UPDATE approvals SET state='APPLIED',reviewer=? WHERE id=?\",p.user(),id);\n        db.update(\"UPDATE runs SET state='SUCCEEDED' WHERE id=?\",rid);\n        event(rid,\"run.approved\",\"local note committed\");\n    }\n",
           "lang": "java",
           "takeaway": "先追踪数据和控制权，再对照源码自行修改。"
         },
@@ -940,7 +940,7 @@ window.TEXTBOOK_ENTERPRISE = [
       {
         "title": "3. 从固定 Workflow 扩展真正子 Agent",
         "paragraphs": [
-          "先抽取 Worker 接口，输入 taskId、question、受信身份引用、工具白名单、独立预算；输出 status、conclusion、evidence IDs、gaps。先用 deterministic Worker 验证契约，再实现 ModelWorker：经授权的独立 run/session 调 AgentRuntime，限制子任务工具，不复制全部用户会话。父任务合并来源并校验证据；限制递归深度、任务数量、全局费用；取消传递至子任务。子 Agent 不能扩大主体权限。当前参考工程没有把固定检索冒充已完成多 Agent。"
+          "先抽取 Worker 接口，输入 taskId、question、受信身份引用、工具白名单、独立预算；输出 status、conclusion、evidence IDs、gaps。先用 deterministic Worker 验证契约，再实现 ModelWorker：经授权的独立 run/session 调 AgentRuntime，限制子任务工具，不复制全部用户会话。父任务合并来源并校验证据；限制递归深度、任务数量、全局费用；取消传递至子任务。子 Agent 不能扩大主体权限。新增 Delegation.java 和 POST /api/workflow/delegate：固定两个问题，每个创建独立 session 与 run，服务端锁定 research 模式，通过 Runs 执行真实 AgentRuntime（live 时才调用模型）。客户端分别轮询两个 run；失败单独报告。父级汇总、跨重启父任务状态、递归委派和 A2A 网络协议仍是扩展任务，不能把本地委派冒充完整 A2A。"
         ]
       },
       {
@@ -952,7 +952,7 @@ window.TEXTBOOK_ENTERPRISE = [
       {
         "title": "5. 运行并对照四种方案",
         "paragraphs": [
-          "执行 workshop scripts/lesson.ps1 -Chapter 20，预期两条 EvidenceBatch 按输入顺序，状态 OK；临时把超时改短，用测试替身延迟验证单分支失败降级。选同样 10 个业务问题，对比确定性 RAG、单 Agent、并行 Workflow、自己扩展的多 Agent，记录成功率、引用支持率、时间、模型次数和费用。复杂方案须用实际收益证明。"
+          "执行 workshop scripts/lesson.ps1 -Chapter 20，先得到两条 EvidenceBatch，再启动两个独立子 run 并查询结果；bob 读取子 run 返回 404。预期两条 EvidenceBatch 按输入顺序，状态 OK；临时把超时改短，用测试替身延迟验证单分支失败降级。选同样 10 个业务问题，对比确定性 RAG、单 Agent、并行 Workflow、自己扩展的多 Agent，记录成功率、引用支持率、时间、模型次数和费用。复杂方案须用实际收益证明。"
         ]
       }
     ],

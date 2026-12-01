@@ -20,7 +20,7 @@
 
 ## 3. 从固定 Workflow 扩展真正子 Agent
 
-先抽取 Worker 接口，输入 taskId、question、受信身份引用、工具白名单、独立预算；输出 status、conclusion、evidence IDs、gaps。先用 deterministic Worker 验证契约，再实现 ModelWorker：经授权的独立 run/session 调 AgentRuntime，限制子任务工具，不复制全部用户会话。父任务合并来源并校验证据；限制递归深度、任务数量、全局费用；取消传递至子任务。子 Agent 不能扩大主体权限。当前参考工程没有把固定检索冒充已完成多 Agent。
+先抽取 Worker 接口，输入 taskId、question、受信身份引用、工具白名单、独立预算；输出 status、conclusion、evidence IDs、gaps。先用 deterministic Worker 验证契约，再实现 ModelWorker：经授权的独立 run/session 调 AgentRuntime，限制子任务工具，不复制全部用户会话。父任务合并来源并校验证据；限制递归深度、任务数量、全局费用；取消传递至子任务。子 Agent 不能扩大主体权限。新增 Delegation.java 和 POST /api/workflow/delegate：固定两个问题，每个创建独立 session 与 run，服务端锁定 research 模式，通过 Runs 执行真实 AgentRuntime（live 时才调用模型）。客户端分别轮询两个 run；失败单独报告。父级汇总、跨重启父任务状态、递归委派和 A2A 网络协议仍是扩展任务，不能把本地委派冒充完整 A2A。
 
 ## 4. A2A 与 MCP 不是竞争关系
 
@@ -28,7 +28,7 @@ MCP 连接工具与资料，A2A 是不同 Agent 之间任务与消息的协议�
 
 ## 5. 运行并对照四种方案
 
-执行 workshop scripts/lesson.ps1 -Chapter 20，预期两条 EvidenceBatch 按输入顺序，状态 OK；临时把超时改短，用测试替身延迟验证单分支失败降级。选同样 10 个业务问题，对比确定性 RAG、单 Agent、并行 Workflow、自己扩展的多 Agent，记录成功率、引用支持率、时间、模型次数和费用。复杂方案须用实际收益证明。
+执行 workshop scripts/lesson.ps1 -Chapter 20，先得到两条 EvidenceBatch，再启动两个独立子 run 并查询结果；bob 读取子 run 返回 404。预期两条 EvidenceBatch 按输入顺序，状态 OK；临时把超时改短，用测试替身延迟验证单分支失败降级。选同样 10 个业务问题，对比确定性 RAG、单 Agent、并行 Workflow、自己扩展的多 Agent，记录成功率、引用支持率、时间、模型次数和费用。复杂方案须用实际收益证明。
 
 ## 逐步源码与运行命令
 
