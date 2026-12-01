@@ -21,6 +21,16 @@ $r | ConvertTo-Json -Depth 8
 
 第 13 章起先 POST /api/sessions，取 id，再 POST /api/sessions/{id}/chat。详见逐章教材。第 18 章加 Basic 教学账号与 oidc profile，所有请求都需要认证；该账号禁止用于公网。
 
+## 一键实验
+
+每章服务启动后，在仓库根目录另开 PowerShell：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File enterprise/build-along/scripts/lesson.ps1 -Chapter 11
+```
+
+替换章节号即可；15、16 必须先完成相应联网或 MCP 配置。第 12 章另有独立 `/api/text-stream`，使用 curl.exe -N 发 JSON POST 可观察 SSE；这是文本流，尚不执行流式工具调用。第 13 章 `SessionApiTest` 使用真正的 Spring AI Session API 验证日志与活动视图差异；第 14 章 `RankingTest` 演示 BM25 和 RRF 的排序原理。
+
 ## 接入真实模型
 
 在 PowerShell 设置：
