@@ -48,15 +48,32 @@ public class Store {
     }
     @Transactional
     public void finish(String rid,String sid,String q,String answer){
-        if(db.update("UPDATE runs SET state='SUCCEEDED',answer=? WHERE id=? AND state='RUNNING'",limit(answer,8000),rid)==1){
+        String current=db.queryForObject("SELECT state FROM runs WHERE id=? FOR UPDATE",String.class,rid);
+        if(!"RUNNING".equals(current))return;
+        boolean pending=db.queryForObject("SELECT COUNT(*) FROM approvals WHERE run_id=? AND state='PENDING'",Integer.class,rid)>0;
+        String next=pending?"WAITING_APPROVAL":"SUCCEEDED";
+        if(db.update("UPDATE runs SET state=?,answer=? WHERE id=? AND state='RUNNING'",next,limit(answer,8000),rid)==1){
             db.update("INSERT INTO turns(session_id,question,answer) VALUES (?,?,?)",sid,q,limit(answer,8000));
-            event(rid,"run.completed","answer stored");
+            event(rid,pending?"run.waiting_approval":"run.completed","answer stored");
         }
     }
-    void fail(String rid,String kind){if(db.update("UPDATE runs SET state='FAILED' WHERE id=? AND state IN ('QUEUED','RUNNING')",rid)==1)event(rid,"run.failed",kind);}
-    void cancel(Identity p,String rid){run(p,rid);if(db.update("UPDATE runs SET state='CANCELLED' WHERE id=? AND state IN ('QUEUED','RUNNING')",rid)==1)event(rid,"run.cancelled","no new tool execution permitted");}
+    @Transactional public void fail(String rid,String kind){
+        if(db.update("UPDATE runs SET state='FAILED' WHERE id=? AND state IN ('QUEUED','RUNNING')",rid)==1){
+            invalidate(rid);event(rid,"run.failed",kind);
+        }
+    }
+    @Transactional public void cancel(Identity p,String rid){
+        run(p,rid);
+        if(db.update("UPDATE runs SET state='CANCELLED' WHERE id=? AND state IN ('QUEUED','RUNNING','WAITING_APPROVAL')",rid)==1){
+            invalidate(rid);event(rid,"run.cancelled","pending approval revoked");
+        }
+    }
+    private void invalidate(String rid){db.update("UPDATE approvals SET state='REVOKED' WHERE run_id=? AND state='PENDING'",rid);}
     // Local single-instance startup recovery; never silently replay an unknown external write.
-    void interruptOld(){db.update("UPDATE runs SET state='INTERRUPTED' WHERE state IN ('RUNNING','QUEUED')");}
+    @Transactional public void interruptOld(){
+        db.update("UPDATE runs SET state='INTERRUPTED' WHERE state IN ('RUNNING','QUEUED')");
+        db.update("UPDATE approvals SET state='REVOKED' WHERE state='PENDING' AND run_id IN (SELECT id FROM runs WHERE state='INTERRUPTED')");
+    }
     static String digest(String value){
         try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));}
         catch(Exception e){throw new IllegalStateException(e);}
@@ -70,16 +87,24 @@ public class Store {
         String hash=digest("save_note:v1\n"+p.tenant()+"\n"+p.user()+"\n"+draft);
         var existing=db.queryForList("SELECT id FROM approvals WHERE run_id=? AND digest=?",String.class,rid,hash);
         if(!existing.isEmpty())return existing.getFirst();
+        if(db.queryForObject("SELECT COUNT(*) FROM approvals WHERE run_id=?",Integer.class,rid)>0)
+            throw new IllegalArgumentException("one proposal per run");
         String id=id();db.update("INSERT INTO approvals(id,run_id,owner_id,tenant,draft,digest,expires_at,state) VALUES (?,?,?,?,?,?,?,'PENDING')",id,rid,p.user(),p.tenant(),draft,hash,Instant.now().plusSeconds(600).toEpochMilli());
         return id;
     }
     List<Map<String,Object>> approvals(Identity p){
         p.require("approve");
-        return db.queryForList("SELECT id,owner_id,draft,digest,expires_at,state FROM approvals WHERE tenant=? AND state='PENDING' AND expires_at>? AND owner_id<>?",p.tenant(),Instant.now().toEpochMilli(),p.user());
+        return db.queryForList("SELECT a.id,a.owner_id,a.draft,a.digest,a.expires_at,a.state FROM approvals a JOIN runs r ON r.id=a.run_id WHERE a.tenant=? AND a.state='PENDING' AND r.state='WAITING_APPROVAL' AND a.expires_at>? AND a.owner_id<>?",p.tenant(),Instant.now().toEpochMilli(),p.user());
     }
     @Transactional
     public void approve(Identity p,String id,String hash){
         p.require("approve");
+        var ids=db.queryForList("SELECT run_id FROM approvals WHERE id=? AND tenant=?",String.class,id,p.tenant());
+        if(ids.isEmpty())throw missing();
+        String rid=ids.getFirst();
+        // Global lock order: run first, approval second (also used by cancellation).
+        String current=db.queryForObject("SELECT state FROM runs WHERE id=? FOR UPDATE",String.class,rid);
+        if(!"WAITING_APPROVAL".equals(current))throw new ResponseStatusException(HttpStatus.CONFLICT,"run not waiting");
         var rows=db.query("SELECT owner_id,tenant,draft,digest,expires_at,state FROM approvals WHERE id=? AND tenant=? FOR UPDATE",
             (r,i)->new String[]{r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),r.getString(6)},id,p.tenant());
         if(rows.isEmpty())throw missing();String[] a=rows.getFirst();
@@ -88,6 +113,8 @@ public class Store {
         // Local database action: approval consumption + effect in one transaction.
         db.update("INSERT INTO notes VALUES (?,?,?,?)",id,a[0],a[1],a[2]);
         db.update("UPDATE approvals SET state='APPLIED',reviewer=? WHERE id=?",p.user(),id);
+        db.update("UPDATE runs SET state='SUCCEEDED' WHERE id=?",rid);
+        event(rid,"run.approved","local note committed");
     }
     List<Map<String,Object>> notes(Identity p){p.require("read");return db.queryForList("SELECT id,body FROM notes WHERE owner_id=? AND tenant=?",p.user(),p.tenant());}
 }

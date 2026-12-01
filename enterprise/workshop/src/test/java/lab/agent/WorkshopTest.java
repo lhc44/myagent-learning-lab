@@ -20,13 +20,32 @@ class WorkshopTest {
     @Test void contextPair(){var old=new Store.Turn("old","long answer");var next=new Store.Turn("new","answer");assertEquals(List.of(next),ContextBuilder.recent(List.of(next,old),ContextBuilder.cost(next)));}
     @Test void memoryOwnership(){String id=store.memory(a(),"synthetic preference");assertThrows(ResponseStatusException.class,()->store.forget(b(),id));store.forget(a(),id);assertTrue(store.memories(a()).stream().noneMatch(m->m.containsValue(id)));}
     @Test void approvalAtomicAndReplay(){String sid=store.session(a());String rid=store.createRun(a(),sid,"draft","draft");assertTrue(store.start(rid));String id=store.propose(a(),rid,"test note");assertEquals(id,store.propose(a(),rid,"test note"));String hash=Store.digest("save_note:v1\na\nalice\ntest note");
+        assertThrows(ResponseStatusException.class,()->store.approve(reviewer(),id,hash)); // cannot approve before model finishes
+        store.finish(rid,sid,"draft","awaiting approval");
+        assertEquals("WAITING_APPROVAL",store.state(rid));
         assertThrows(ResponseStatusException.class,()->store.approve(a(),id,hash));
         assertThrows(ResponseStatusException.class,()->store.approve(reviewer(),id,"wrong"));
         store.approve(reviewer(),id,hash);assertThrows(ResponseStatusException.class,()->store.approve(reviewer(),id,hash));
+        assertEquals("SUCCEEDED",store.state(rid));
         assertEquals(1,store.notes(a()).stream().filter(m->m.containsValue(id)).count());
         assertTrue(store.notes(b()).stream().noneMatch(m->m.containsValue(id)));
     }
     @Test void cancelledRunCannotPropose(){String sid=store.session(a());String rid=store.createRun(a(),sid,"draft","draft");store.start(rid);store.cancel(a(),rid);assertThrows(IllegalArgumentException.class,()->store.propose(a(),rid,"no"));}
+    @Test void cancelledApprovalCannotWrite(){
+        String sid=store.session(a());String rid=store.createRun(a(),sid,"draft","draft");store.start(rid);
+        String id=store.propose(a(),rid,"cancel me");store.finish(rid,sid,"draft","pending");
+        store.cancel(a(),rid);assertEquals("CANCELLED",store.state(rid));
+        assertThrows(ResponseStatusException.class,()->store.approve(reviewer(),id,Store.digest("save_note:v1\na\nalice\ncancel me")));
+        assertTrue(store.notes(a()).stream().noneMatch(m->m.containsValue(id)));
+    }
+    @Test void approvalSurvivesRecoveryWithoutReplay(){
+        String sid=store.session(a());String rid=store.createRun(a(),sid,"draft","draft");store.start(rid);
+        String id=store.propose(a(),rid,"resume note");store.finish(rid,sid,"draft","pending");
+        // Startup recovery intentionally only interrupts uncheckpointed queued/running runs.
+        store.interruptOld();assertEquals("WAITING_APPROVAL",store.state(rid));
+        store.approve(reviewer(),id,Store.digest("save_note:v1\na\nalice\nresume note"));
+        assertEquals("SUCCEEDED",store.state(rid));
+    }
     @Test void ingestAndDelete(){
         String id=knowledge.ingest(a(),"合成资料","lab://source","唯一检索词雪松石");
         assertTrue(knowledge.search(a(),"雪松石").stream().anyMatch(h->h.id().startsWith(id+"#")));
